@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="{{ site.lang }}">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ page.title }} | {{ site.first_name }} {{ site.last_name }}</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #0e1320; }
+      body { cursor: default; }
+      body.idle { cursor: none; }
+      #stage { position: fixed; inset: 0; background: #0e1320; }
+      #stage video { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain;
+        background: #0e1320; visibility: hidden; pointer-events: none; }
+      #stage video.vis { visibility: visible; z-index: 1; }
+      #stage video.top { visibility: visible; z-index: 2; }
+      #black { position: fixed; inset: 0; background: #000; z-index: 50; display: none; }
+      #black.on { display: block; }
+      #note { position: fixed; left: 12px; bottom: 10px; z-index: 60; font: 14px Georgia, serif; color: #ff9d9d;
+        background: rgba(0,0,0,.6); padding: 4px 8px; border-radius: 4px; display: none; }
+      #bar { position: fixed; left: 0; bottom: 0; height: 3px; background: #4b92e8; z-index: 40; width: 0;
+        opacity: 0; transition: opacity .3s; }
+      body.showbar #bar { opacity: .8; }
+      body.pres { background: #0b0f1a; color: #e8ecf5; font-family: Georgia, serif; }
+      body.pres #stage { inset: auto; left: 18px; top: 18px; width: calc(63vw - 18px); aspect-ratio: 16 / 9; height: auto;
+        border: 2px solid #2b3a5c; box-sizing: border-box; }
+      #pside { display: none; }
+      body.pres #pside { display: block; position: fixed; left: calc(63vw + 18px); right: 18px; top: 18px; bottom: 18px; }
+      #pnext { position: relative; width: 100%; aspect-ratio: 16 / 9; border: 2px solid #4b92e8; box-sizing: border-box;
+        background: #0e1320; overflow: hidden; }
+      #pnext video { width: 100%; height: 100%; object-fit: contain; display: block; }
+      #pnext .cap, #pcap { font-size: 13px; color: #8d97b0; letter-spacing: .08em; text-transform: uppercase; margin: 0 0 6px 0; }
+      #pbottom { display: none; position: fixed; left: 18px; right: 18px; bottom: 14px;
+        top: calc(18px + (63vw - 18px) * 9 / 16 + 14px); gap: 24px; }
+      body.pres #pbottom { display: flex; }
+      #pbottom .col { flex: 1; min-width: 0; }
+      #pbeat { font-size: 34px; font-weight: bold; line-height: 1.15; }
+      #pnextbeat { font-size: 20px; color: #8d97b0; margin-top: 8px; }
+      #pcount { font-size: 22px; color: #7fe0ff; margin-top: 10px; }
+      #ptimer { font-size: 54px; font-weight: bold; font-variant-numeric: tabular-nums; cursor: pointer; }
+      #pclock { font-size: 20px; color: #8d97b0; margin-top: 2px; }
+      #pbtns button { font: 18px Georgia, serif; padding: 9px 18px; margin: 12px 8px 0 0; color: #e8ecf5; background: #121a2e;
+        border: 1px solid #2b3a5c; border-radius: 8px; cursor: pointer; }
+      #pbtns button:hover { background: #1d2c4f; border-color: #7fe0ff; }
+      #phelp { font-size: 14px; color: #6f7a94; margin-top: 12px; line-height: 1.5; }
+      #beat-menu { position: fixed; inset: 0; z-index: 100000; display: none; align-items: center;
+        justify-content: center; background: rgba(8, 11, 20, 0.94); font-family: Georgia, serif; color: #e8ecf5; }
+      #beat-menu.open { display: flex; }
+      #beat-menu .panel { width: min(1000px, 92vw); }
+      #beat-menu h2 { margin: 0 0 14px 0; font-size: 28px; font-weight: bold; text-align: center; }
+      #beat-menu input { width: 100%; box-sizing: border-box; font-size: 24px; padding: 10px 14px; margin-bottom: 16px;
+        background: #121a2e; color: #e8ecf5; border: 2px solid #4b92e8; border-radius: 8px; outline: none; }
+      #beat-menu .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px;
+        max-height: calc(92vh - 170px); overflow-y: auto; padding: 2px; }
+      #beat-menu button { text-align: left; font-size: 19px; padding: 11px 14px; cursor: pointer; color: #e8ecf5;
+        background: #121a2e; border: 1px solid #2b3a5c; border-radius: 8px; font-family: inherit; }
+      #beat-menu button b { color: #7fe0ff; display: inline-block; min-width: 2em; }
+      #beat-menu button:hover, #beat-menu button.hit { background: #1d2c4f; border-color: #7fe0ff; }
+      #beat-menu button.here { border-color: #ffb347; }
+      #beat-menu .hint { margin-top: 14px; text-align: center; color: #8d97b0; font-size: 15px; }
+      #lecture-exit { position: fixed; top: 12px; left: 12px; z-index: 70; font: 14px/1.2 system-ui, sans-serif;
+        color: #e8ecf5; text-decoration: none; background: rgba(8, 11, 20, 0.72); border: 1px solid #2b3a5c;
+        border-radius: 8px; padding: 8px 12px; opacity: 1; transition: opacity .3s; }
+      body.idle #lecture-exit, body.pres #lecture-exit { opacity: 0; pointer-events: none; }
+      #lecture-exit:hover { border-color: #7fe0ff; }
+    </style>
+  </head>
+  <body data-video-base="{{ page.video_base | relative_url }}">
+    <a id="lecture-exit" class="no-print" href="{{ '/teaching/#presentations' | relative_url }}">← Teaching</a>
+    <div id="stage"></div>
+    <div id="black"></div>
+    <div id="note"></div>
+    <div id="bar"></div>
+    <div id="pside">
+      <div id="pnext"><video muted playsinline preload="auto" disablepictureinpicture></video></div>
+      <p class="cap" style="margin:6px 0 0 0;font-size:13px;color:#8d97b0;letter-spacing:.08em;text-transform:uppercase">next slide (how it will end)</p>
+    </div>
+    <div id="pbottom">
+      <div class="col">
+        <p id="pcap" class="cap">now</p>
+        <div id="pbeat"></div>
+        <div id="pcount"></div>
+        <div id="pnextbeat"></div>
+      </div>
+      <div class="col">
+        <div id="ptimer" title="click to reset">0:00</div>
+        <div id="pclock"></div>
+        <div id="pbtns"><button type="button" id="bprev">&larr; Back</button><button type="button" id="bnext">Next &rarr;</button>
+          <button type="button" id="bmenu">Beats (G)</button><button type="button" id="bblack">Black (B)</button></div>
+        <div id="phelp">Keys work here and in the audience window: &rarr; / PageDown next, &larr; / PageUp back,
+          Space pause, G beats, B black screen.</div>
+      </div>
+    </div>
+    <script src="{{ page.slides_js | relative_url | bust_file_cache }}"></script>
+    <script src="{{ '/assets/js/lecture-player.js' | relative_url | bust_file_cache }}"></script>
+  </body>
+</html>

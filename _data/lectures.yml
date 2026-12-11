@@ -1,0 +1,4 @@
+- title: Linear Regression and Basis Expansion
+  slug: linear-regression
+  url: /teaching/lectures/linear-regression/
+  description: A Manim lecture on linear regression, loss surfaces, implicit bias, overfitting, and regularization.
