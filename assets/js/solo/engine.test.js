@@ -40,13 +40,29 @@ function ids(n) {
   const players = ["A", "B", "C", "D", "E"].map(function (name) {
     return { name: name, points: 0 };
   });
-  assert.deepStrictEqual(E.activeSeats(players, 0), [0, 1, 2, 3]);
+  assert.deepStrictEqual(E.activeSeats(players, 0), [1, 2, 3, 4]);
+  assert.deepStrictEqual(E.activeSeats(players, 4), [0, 1, 2, 3]);
   players[4].points = 26;
   assert.deepStrictEqual(E.activeSeats(players, 4), [0, 1, 2, 3]);
   players[0].points = 26;
   players[1].points = 26;
   players[4].points = 0;
   assert.deepStrictEqual(E.activeSeats(players, 0), [0, 1, 2, 3]);
+})();
+
+(function dealersSitTogether() {
+  const six = ["A", "B", "C", "D", "E", "F"].map(function (name) {
+    return { name: name, points: 0 };
+  });
+  assert.deepStrictEqual(E.activeSeats(six, 0), [2, 3, 4, 5]);
+  assert.deepStrictEqual(E.activeSeats(six, 5), [1, 2, 3, 4]);
+  const seven = ["A", "B", "C", "D", "E", "F", "G"].map(function (name) {
+    return { name: name, points: 0 };
+  });
+  assert.deepStrictEqual(E.activeSeats(seven, 0), [3, 4, 5, 6]);
+  assert.deepStrictEqual(E.activeSeats(seven, 4), [0, 1, 2, 3]);
+  six[2].points = 26;
+  assert.deepStrictEqual(E.activeSeats(six, 0), [1, 3, 4, 5]);
 })();
 
 (function trumpOrder() {
@@ -170,6 +186,10 @@ function ids(n) {
   match.tricksPlayed = 0;
   match.log = [];
   assert.deepStrictEqual(E.legalPlays(match, 1), ["ah"]);
+  match.partnerSeat = null;
+  assert.deepStrictEqual(E.legalPlays(match, 1), ["ah"]);
+  assert.notStrictEqual(E.legalPlays(match, 1).indexOf("kh"), 0);
+  assert.ok(E.legalPlays(match, 1).indexOf("kh") === -1);
 })();
 
 (function calledKingBeatsAce() {
@@ -200,6 +220,9 @@ function ids(n) {
   ["tc", "7c", "8c", "9c"].forEach(function (id, i) {
     assert.strictEqual(E.act(match, { seat: i, type: "play", cardId: id }), null);
   });
+  assert.strictEqual(match.phase, "collect");
+  assert.strictEqual(match.trick.length, 4);
+  assert.strictEqual(E.act(match, { seat: 0, type: "collect" }), null);
   assert.strictEqual(match.phase, "scored");
   assert.strictEqual(match.last.success, false);
   assert.strictEqual(match.players[0].points, 0);
@@ -228,6 +251,8 @@ function ids(n) {
   ["ac", "kc", "qc", "jc"].forEach(function (id, i) {
     assert.strictEqual(E.act(match, { seat: i, type: "play", cardId: id }), null);
   });
+  assert.strictEqual(match.phase, "collect");
+  assert.strictEqual(E.act(match, { seat: 0, type: "collect" }), null);
   assert.ok(match.phase === "go-through" || match.phase === "scored" || match.phase === "play");
   if (match.phase === "go-through") {
     assert.strictEqual(E.act(match, { seat: match.turn, type: "go", go: false }), null);
@@ -255,6 +280,8 @@ function ids(n) {
   ["ac", "9c", "8c", "7c"].forEach(function (id, i) {
     assert.strictEqual(E.act(match, { seat: i, type: "play", cardId: id }), null);
   });
+  assert.strictEqual(match.phase, "collect");
+  assert.strictEqual(E.act(match, { seat: 0, type: "collect" }), null);
   assert.strictEqual(match.phase, "go-through");
   assert.strictEqual(E.act(match, { seat: 0, type: "go", go: true }), null);
   assert.strictEqual(match.through, true);
@@ -296,6 +323,80 @@ function ids(n) {
       return !(c.rank === "a" && c.suit === "h");
     })
   );
+})();
+
+(function trumpCannotMatchCalledAce() {
+  const match = E.createMatch(["A", "B", "C", "D"]);
+  match.active = [0, 1, 2, 3];
+  match.hands = [[], [], [], []].map(function () {
+    return [];
+  });
+  match.hands[1] = ["ah", "7s", "8s", "9s", "ts", "js", "qs", "ks"].map(E.card);
+  match.phase = "trump";
+  match.contract = "wedding";
+  match.turn = 1;
+  match.bidder = 0;
+  match.partnerCall = { rank: "a", suit: "h", unknown: false };
+  match.partnerSeat = 1;
+  match.log = [];
+  match.tricks = [0, 0, 0, 0];
+  assert.ok(E.legalTrump(match, 1).indexOf("h") === -1);
+  assert.ok(E.legalTrump(match, 1).indexOf("s") !== -1);
+  assert.strictEqual(E.act(match, { seat: 1, type: "trump", suit: "h" }), "Trump can't match the called suit.");
+  assert.strictEqual(E.act(match, { seat: 1, type: "trump", suit: "s" }), null);
+  assert.strictEqual(match.trump, "s");
+  match.trump = "c";
+  match.phase = "call";
+  match.bidder = 0;
+  match.hands[0] = ["7h", "8d", "9d", "td", "jd", "qd", "kd", "ad"].map(E.card);
+  match.hands[1] = ["ah", "7s"].map(E.card);
+  const calls = E.legalCalls(match);
+  assert.ok(
+    calls.every(function (c) {
+      return c.suit !== "c";
+    })
+  );
+})();
+
+(function sevenDealersSplitTheTwoShares() {
+  function playNolo(points) {
+    const match = E.createMatch(["A", "B", "C", "D", "E", "F", "G"]);
+    match.dealer = 0;
+    match.active = [3, 4, 5, 6];
+    match.hands = [[], [], [], ["tc"], ["7c"], ["8c"], ["9c"]].map(function (h) {
+      return h.map(E.card);
+    });
+    match.phase = "play";
+    match.contract = "nolo";
+    match.trump = null;
+    match.bidder = 3;
+    match.partnerSeat = null;
+    match.tricks = [0, 0, 0, 0, 0, 0, 0];
+    match.trick = [];
+    match.turn = 3;
+    match.tricksPlayed = 7;
+    match.log = [];
+    match.players.forEach(function (p, i) {
+      p.points = points[i] || 0;
+    });
+    ["tc", "7c", "8c", "9c"].forEach(function (id, k) {
+      assert.strictEqual(E.act(match, { seat: 3 + k, type: "play", cardId: id }), null);
+    });
+    assert.strictEqual(E.act(match, { seat: 0, type: "collect" }), null);
+    return match;
+  }
+  const tied = playNolo([4, 4, 4, 0, 0, 0, 0]);
+  assert.strictEqual(tied.players[0].points, 6);
+  assert.strictEqual(tied.players[1].points, 6);
+  assert.strictEqual(tied.players[2].points, 6);
+  assert.strictEqual(tied.players[3].points, 0);
+  assert.strictEqual(tied.players[4].points, 3);
+  const split = playNolo([1, 8, 8, 0, 0, 0, 0]);
+  assert.strictEqual(split.players[0].points, 4);
+  assert.strictEqual(split.players[1].points, 9.5);
+  assert.strictEqual(split.players[2].points, 9.5);
+  assert.ok(split.last.scored.indexOf(0) !== -1);
+  assert.ok(split.last.awards[1] === 1.5);
 })();
 
 console.log("solo engine tests passed");

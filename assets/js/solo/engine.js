@@ -86,19 +86,22 @@
       trick: [],
       leadSuit: null,
       tricks: [],
+      trickWinner: null,
       tricksPlayed: 0,
+      deal: 0,
       through: false,
       forcedThrough: false,
       pendingLead: null,
       reveal: false,
       last: null,
       log: [],
+      chat: [],
     };
   }
 
   function say(match, text) {
     match.log.push(text);
-    if (match.log.length > 24) match.log.shift();
+    if (match.log.length > 80) match.log.shift();
   }
 
   function inCount(match) {
@@ -112,13 +115,27 @@
     const still = players.filter(function (p) {
       return p.points < 26;
     }).length;
-    const seats = [];
-    for (let i = 0; i < n && seats.length < 4; i++) {
-      const seat = (dealer + i) % n;
-      if (still >= 4 && players[seat].points >= 26) continue;
-      seats.push(seat);
+    if (n <= 4 || still <= 4) {
+      const seats = [];
+      for (let i = 0; i < n && seats.length < 4; i++) {
+        const seat = (dealer + i) % n;
+        if (still >= 4 && players[seat].points >= 26) continue;
+        seats.push(seat);
+      }
+      return seats;
     }
-    return seats;
+    const skipOut = still >= 4;
+    for (let block = n - 4; block >= 0; block--) {
+      const seats = [];
+      for (let i = block; i < block + n && seats.length < 4; i++) {
+        const seat = (dealer + i) % n;
+        if (((seat - dealer + n) % n) < block) continue;
+        if (skipOut && players[seat].points >= 26) continue;
+        seats.push(seat);
+      }
+      if (seats.length === 4) return seats;
+    }
+    return [];
   }
 
   function leftOfDealer(match) {
@@ -287,6 +304,12 @@
     return bids;
   }
 
+  function isCalledCard(c, call) {
+    if (!call) return false;
+    if (call.unknown) return !!(c.wild && c.wild.suit === call.suit);
+    return !c.wild && c.rank === call.rank && c.suit === call.suit;
+  }
+
   function legalPlays(match, seat) {
     const hand = match.hands[seat] || [];
     if (!hand.length) return [];
@@ -299,10 +322,9 @@
       return effectiveSuit(c, match.trump) === lead;
     });
     const pool = followers.length ? followers : hand;
-    const call = match.partnerCall;
-    if (call && seat === match.partnerSeat && !match.partnerPlayed && followers.length) {
+    if (match.partnerCall && !match.partnerPlayed && followers.length) {
       const called = followers.filter(function (c) {
-        return !c.wild && c.rank === call.rank && c.suit === call.suit;
+        return isCalledCard(c, match.partnerCall);
       });
       if (called.length)
         return called.map(function (c) {
@@ -356,6 +378,47 @@
     return 0;
   }
 
+  function sittingAwards(match, pts) {
+    const sitting = [];
+    match.players.forEach(function (p, i) {
+      if (match.active.indexOf(i) !== -1 || p.points >= 26) return;
+      sitting.push({ seat: i, points: p.points });
+    });
+    const awards = {};
+    if (match.players.length === 7 && sitting.length === 3) {
+      const groups = [];
+      sitting.forEach(function (d) {
+        let group = null;
+        groups.forEach(function (g) {
+          if (g.points === d.points) group = g;
+        });
+        if (!group) {
+          group = { points: d.points, seats: [] };
+          groups.push(group);
+        }
+        group.seats.push(d.seat);
+      });
+      groups.sort(function (a, b) {
+        return a.points - b.points;
+      });
+      let shares = 2;
+      groups.forEach(function (g) {
+        if (shares <= 0) return;
+        const take = Math.min(shares, g.seats.length);
+        const each = Math.round((take / g.seats.length) * pts * 100) / 100;
+        g.seats.forEach(function (seat) {
+          awards[seat] = each;
+        });
+        shares -= take;
+      });
+    } else {
+      sitting.forEach(function (d) {
+        awards[d.seat] = pts;
+      });
+    }
+    return awards;
+  }
+
   function award(match, winnerSeats, pts) {
     const active = {};
     match.active.forEach(function (s) {
@@ -365,11 +428,17 @@
     winnerSeats.forEach(function (s) {
       win[s] = true;
     });
+    const dealers = sittingAwards(match, pts);
+    const given = {};
     match.players.forEach(function (p, i) {
       if (p.points >= 26) return;
-      if (win[i]) p.points += pts;
-      else if (!active[i]) p.points = Math.min(25, p.points + pts);
+      const add = win[i] ? pts : !active[i] ? dealers[i] || 0 : 0;
+      if (!add) return;
+      if (win[i]) p.points += add;
+      else p.points = Math.min(25, Math.round((p.points + add) * 1000) / 1000);
+      given[i] = add;
     });
+    return given;
   }
 
   function loserIndex(match) {
@@ -389,8 +458,24 @@
       : match.active.filter(function (s) {
           return team.indexOf(s) === -1;
         });
-    award(match, winners, pts);
-    match.last = { success: success, points: pts, winners: winners, contract: match.contract };
+    const win = {};
+    winners.forEach(function (s) {
+      win[s] = true;
+    });
+    const given = award(match, winners, pts);
+    const scored = [];
+    match.players.forEach(function (p, i) {
+      if (given[i]) scored.push(i);
+    });
+    match.last = {
+      success: success,
+      points: pts,
+      winners: winners,
+      scored: scored,
+      awards: given,
+      contract: match.contract,
+      bidder: match.bidder,
+    };
     const names = winners.map(function (s) {
       return match.players[s].name;
     });
@@ -403,6 +488,7 @@
         ". " +
         (names.length ? names.join(" & ") + " score." : "No one at the table scores.")
     );
+    match.reveal = true;
     const loser = loserIndex(match);
     if (loser != null) {
       match.phase = "done";
@@ -420,6 +506,7 @@
     match.leadSuit = null;
     match.turn = lead;
     match.pendingLead = null;
+    match.trickWinner = null;
   }
 
   function afterTrick(match, winnerSeat) {
@@ -482,6 +569,7 @@
   function startHand(match, rng) {
     if (match.players.length < 4) return "Need at least 4 players.";
     if (loserIndex(match) != null && match.phase !== "lobby") return "The game is already over.";
+    match.deal = (match.deal || 0) + 1;
     const deck = shuffle(freshDeck(), rng || Math.random);
     match.active = activeSeats(match.players, match.dealer);
     if (match.active.length < 4) return "Not enough players left to fill a table.";
@@ -583,12 +671,29 @@
     });
   }
 
+  function legalTrump(match, seat) {
+    const hand = match.hands[seat] || [];
+    const called = match.partnerCall && match.partnerCall.suit;
+    return SUITS.filter(function (s) {
+      if (called && s === called) return false;
+      return hasPrintedSuit(hand, s);
+    });
+  }
+
   function act(match, action) {
     if (!action || action.seat == null) return "Missing seat.";
     const seat = action.seat;
     if (action.type === "deal") {
       if (match.phase !== "lobby" && match.phase !== "scored" && match.phase !== "misdeal") return "Not ready to deal.";
-      if (match.phase === "scored") match.dealer = (match.dealer + 1) % match.players.length;
+      if (match.phase === "scored") {
+        const n = match.players.length;
+        let next = (match.dealer + 1) % n;
+        for (let i = 0; i < n; i++) {
+          if (match.players[next].points < 26) break;
+          next = (next + 1) % n;
+        }
+        match.dealer = next;
+      } else if (match.settings && match.settings.randomDealer) match.dealer = Math.floor(Math.random() * match.players.length);
       return startHand(match, action.rng);
     }
     if (match.phase === "bid") {
@@ -649,8 +754,12 @@
       if (seat !== match.turn) return "Waiting on trump.";
       const suit = action.suit;
       if (SUITS.indexOf(suit) === -1) return "Pick a suit.";
-      const hand = match.hands[seat];
-      if (!hasPrintedSuit(hand, suit)) return "You don't have that suit.";
+      const legal = legalTrump(match, seat);
+      if (!legal.length) return misdeal(match, "No legal trump. Misdeal.");
+      if (legal.indexOf(suit) === -1) {
+        if (match.partnerCall && suit === match.partnerCall.suit) return "Trump can't match the called suit.";
+        return "You don't have that suit.";
+      }
       match.trump = suit;
       say(match, match.players[seat].name + " names " + SUIT_NAME[suit] + ".");
       if (match.contract === "frock") {
@@ -679,13 +788,15 @@
         held.wild = { rank: "6", suit: call.suit };
       }
       match.partnerCall = { rank: call.rank, suit: call.suit, unknown: !!call.unknown };
-      match.partnerSeat = findHolder(match, call.rank, call.suit);
+      const holder = findHolder(match, call.rank, call.suit);
+      match.partnerSeat = holder < 0 ? null : holder;
       match.partnerPlayed = false;
       const who = match.contract === "wedding" ? "" : " The partner stays quiet.";
       say(match, match.players[seat].name + " calls the " + RANK_NAME[call.rank] + " of " + SUIT_NAME[call.suit] + "." + who);
       if (match.contract === "wedding") {
         match.phase = "trump";
         match.turn = match.partnerSeat;
+        if (!legalTrump(match, match.partnerSeat).length) return misdeal(match, "No legal trump. Misdeal.");
         say(match, match.players[match.partnerSeat].name + " has it, and names trump.");
         return null;
       }
@@ -715,13 +826,9 @@
       const played = hand.splice(idx, 1)[0];
       if (!match.trick.length) match.leadSuit = effectiveSuit(played, match.trump);
       match.trick.push({ seat: seat, card: played });
-      if (
-        match.partnerCall &&
-        seat === match.partnerSeat &&
-        ((match.partnerCall.unknown && played.wild && played.wild.suit === match.partnerCall.suit) ||
-          (!played.wild && played.rank === match.partnerCall.rank && played.suit === match.partnerCall.suit))
-      ) {
+      if (isCalledCard(played, match.partnerCall)) {
         match.partnerPlayed = true;
+        if (match.partnerSeat == null) match.partnerSeat = seat;
       }
       if (match.trick.length < 4) {
         match.turn = nextActive(match, seat);
@@ -736,11 +843,27 @@
           winner = play;
         }
       });
+      match.trickWinner = winner.seat;
+      match.phase = "collect";
+      match.turn = null;
       say(match, match.players[winner.seat].name + " takes the trick.");
-      afterTrick(match, winner.seat);
+      return null;
+    }
+    if (action.type === "collect") {
+      if (match.phase !== "collect") return "The trick is still being played.";
+      const winner = match.trickWinner;
+      match.trickWinner = null;
+      afterTrick(match, winner);
       return null;
     }
     return "Nothing to do in this moment.";
+  }
+
+  function revealPartner(match) {
+    if (match.partnerSeat == null || match.partnerSeat < 0) return false;
+    if (match.partnerCall && match.partnerCall.unknown) return false;
+    const wedding = match.contract === "wedding" && ["trump", "play", "collect", "go-through", "scored", "done"].indexOf(match.phase) !== -1;
+    return wedding || !!match.partnerPlayed;
   }
 
   function label(c) {
@@ -758,18 +881,23 @@
       phase: match.phase,
       dealer: match.dealer,
       players: match.players.map(function (p) {
-        return { name: p.name, points: p.points, bot: !!p.bot, out: p.points >= 26, pid: p.pid || null, away: !!p.away };
+        return {
+          name: p.name,
+          points: p.points,
+          bot: !!p.bot,
+          level: p.level || null,
+          out: p.points >= 26,
+          pid: p.pid || null,
+          away: !!p.away,
+        };
       }),
       active: match.active.slice(),
       turn: match.turn,
       contract: match.contract,
       trump: match.trump,
       bidder: match.bidder,
-      partnerSeat:
-        match.contract === "wedding" &&
-        (match.phase === "trump" || match.phase === "play" || match.phase === "go-through" || match.phase === "scored" || match.phase === "done")
-          ? match.partnerSeat
-          : null,
+      partnerSeat: revealPartner(match) ? match.partnerSeat : null,
+      partnerPlayed: !!match.partnerPlayed,
       partnerKnown: match.contract === "wedding" && match.phase !== "call" && match.phase !== "bid",
       partnerCall: match.partnerCall,
       bidLog: match.bidLog.slice(),
@@ -778,6 +906,8 @@
       }),
       tricks: match.tricks.slice(),
       tricksPlayed: match.tricksPlayed,
+      deal: match.deal || 0,
+      trickWinner: match.trickWinner == null ? null : match.trickWinner,
       through: match.through,
       forcedThrough: match.forcedThrough,
       reveal: match.reveal,
@@ -787,7 +917,8 @@
       hands: match.reveal ? match.hands : null,
       last: match.last,
       loser: match.loser == null ? null : match.loser,
-      log: match.log.slice(-8),
+      log: match.log.slice(),
+      chat: (match.chat || []).slice(-40),
       challenger: match.challenger,
       frockSeat: match.frockSeat,
       noloSeat: match.noloSeat,
@@ -806,6 +937,7 @@
     legalBids: legalBids,
     legalPlays: legalPlays,
     legalCalls: legalCalls,
+    legalTrump: legalTrump,
     strength: strength,
     effectiveSuit: effectiveSuit,
     publicState: publicState,

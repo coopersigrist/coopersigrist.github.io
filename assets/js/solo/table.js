@@ -4,8 +4,118 @@
   const root = document.getElementById("solo-root");
   if (!E || !root) return;
 
-  const cardBase = root.dataset.cards || "/assets/img/solo/";
-  const BOT_NAMES = ["Nell", "Otto", "Ives", "Marlow"];
+  const NAME_POOL = ["Cooper", "Nonny", "Kirsten", "Peter", "Gretchen", "Alvina", "Yuhui", "Nika", "Derek", "Blaze", "Levi"];
+  const SUIT_MARK = { c: "♣", s: "♠", h: "♥", d: "♦" };
+  const RANK_LABEL = { 6: "6", 7: "7", 8: "8", 9: "9", t: "10", j: "J", q: "Q", k: "K", a: "A" };
+  const PIPS = {
+    7: [
+      [38, 62],
+      [102, 62],
+      [38, 88],
+      [102, 88],
+      [70, 108],
+      [38, 142, 1],
+      [102, 142, 1],
+    ],
+    8: [
+      [38, 58],
+      [102, 58],
+      [38, 84],
+      [102, 84],
+      [38, 118, 1],
+      [102, 118, 1],
+      [38, 146, 1],
+      [102, 146, 1],
+    ],
+    9: [
+      [38, 56],
+      [102, 56],
+      [38, 80],
+      [102, 80],
+      [70, 102],
+      [38, 124, 1],
+      [102, 124, 1],
+      [38, 148, 1],
+      [102, 148, 1],
+    ],
+    t: [
+      [38, 52],
+      [102, 52],
+      [70, 68],
+      [38, 84],
+      [102, 84],
+      [38, 116, 1],
+      [102, 116, 1],
+      [70, 132, 1],
+      [38, 150, 1],
+      [102, 150, 1],
+    ],
+  };
+  const NONNY_PIPS = {
+    7: [
+      [58, 86],
+      [96, 86],
+      [77, 108],
+      [58, 130],
+      [96, 130],
+      [58, 154, 1],
+      [96, 154, 1],
+    ],
+    8: [
+      [58, 82],
+      [96, 82],
+      [58, 106],
+      [96, 106],
+      [58, 132, 1],
+      [96, 132, 1],
+      [58, 156, 1],
+      [96, 156, 1],
+    ],
+    9: [
+      [58, 78],
+      [96, 78],
+      [58, 100],
+      [96, 100],
+      [77, 118],
+      [58, 138, 1],
+      [96, 138, 1],
+      [58, 160, 1],
+      [96, 160, 1],
+    ],
+    t: [
+      [58, 76],
+      [96, 76],
+      [77, 94],
+      [58, 112],
+      [96, 112],
+      [58, 134, 1],
+      [96, 134, 1],
+      [77, 150, 1],
+      [58, 166, 1],
+      [96, 166, 1],
+    ],
+  };
+  const SPEED = {
+    fast: [340, 620],
+    normal: [1000, 1700],
+    slow: [1800, 2800],
+  };
+  const COLLECT = {
+    fast: [520, 780],
+    normal: [950, 1350],
+    slow: [1400, 1900],
+  };
+  const VOICINGS = [
+    [53, 60, 64, 69],
+    [51, 58, 62, 67],
+    [55, 62, 65, 69],
+    [48, 55, 60, 64],
+    [50, 57, 62, 65],
+    [46, 53, 58, 65],
+    [58, 62, 67, 72],
+    [43, 55, 59, 62],
+  ];
+
   let pid = sessionStorage.getItem("solo-pid");
   if (!pid) {
     pid = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
@@ -22,10 +132,42 @@
   let myOffers = null;
   let pendingCall = null;
   let soundOn = localStorage.getItem("solo-sound") !== "off";
+  let botSpeed = localStorage.getItem("solo-bot-speed") || "normal";
+  if (!SPEED[botSpeed]) botSpeed = "normal";
+  let jazzVolume = Number(localStorage.getItem("solo-jazz"));
+  if (!isFinite(jazzVolume)) jazzVolume = 30;
+  let nonny = localStorage.getItem("solo-nonny") === "on";
+  let assist = localStorage.getItem("solo-assist") !== "off";
+  let historyOpen = localStorage.getItem("solo-history") !== "off";
+  let chatOpen = false;
+  let tauntTimer = null;
+  let speech = null;
+  let speechTimer = null;
+  let speechToken = 0;
+  let gatePick = null;
+  let gateCode = "";
+  let watchSeat = -1;
+  let lobbyGear = false;
+  const ALL_BIDS = ["pass", "frock", "club-frock", "nolo", "wedding", "solo", "updibuck", "grando", "solo-du", "grando-du"];
+  let wantFill = true;
+  let optionsOpen = false;
   let audioCtx = null;
-  let lastLog = "";
-  let lastTrick = 0;
+  let jazz = null;
+  let lastTrickN = 0;
+  let logPinned = true;
+  let logScroll = 0;
   let prevPoints = [];
+  let heardLog = [];
+  let lastCueAt = 0;
+  let lastCueKind = "";
+  let sweepId = 0;
+  let sweepFor = null;
+  let tallyFor = null;
+  let tallyId = 0;
+  let tallyLanded = false;
+  let heldPoints = null;
+  let leaveOpen = false;
+  let leftClean = false;
   let botTimer = null;
   let helloTimer = null;
   let bc = null;
@@ -37,6 +179,142 @@
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
     });
+  }
+
+  function ink(suit) {
+    if (nonny) return suit === "h" || suit === "d" ? "#e10600" : "#000";
+    return suit === "h" || suit === "d" ? "#9d1c1c" : "#161616";
+  }
+
+  function svgOpen() {
+    return '<svg class="solo-svg" viewBox="0 0 140 196" xmlns="http://www.w3.org/2000/svg">';
+  }
+
+  function backSvg() {
+    return (
+      svgOpen() +
+      '<rect x="0" y="0" width="140" height="196" rx="10" fill="#1e3f66"/>' +
+      '<rect x="12" y="12" width="116" height="172" rx="6" fill="none" stroke="#d7e4f2" stroke-width="4"/>' +
+      '<rect x="22" y="22" width="96" height="152" rx="4" fill="none" stroke="#d7e4f2" stroke-width="3"/></svg>'
+    );
+  }
+
+  function stackSvg(tilt) {
+    return (
+      '<svg class="solo-svg" viewBox="0 0 188 230" xmlns="http://www.w3.org/2000/svg" style="transform:rotate(' +
+      tilt +
+      'deg)">' +
+      '<g transform="translate(40 22)">' +
+      '<rect width="140" height="196" rx="10" fill="#16324f" stroke="#0c2033" stroke-width="3"/>' +
+      "</g>" +
+      '<g transform="translate(20 11)">' +
+      '<rect width="140" height="196" rx="10" fill="#24507c" stroke="#0c2033" stroke-width="3"/>' +
+      "</g>" +
+      '<g transform="translate(0 0)">' +
+      '<rect width="140" height="196" rx="10" fill="#1e3f66" stroke="#d7e4f2" stroke-width="3"/>' +
+      '<rect x="10" y="10" width="120" height="176" rx="7" fill="none" stroke="#d7e4f2" stroke-width="3"/>' +
+      "</g></svg>"
+    );
+  }
+
+  function corner(label, mark, color) {
+    const size = (label.length > 1 ? 20 : 26) * (nonny ? 1.15 : 1);
+    const markSize = nonny ? 18 : 22;
+    const one =
+      '<text x="10" y="28" font-size="' +
+      size +
+      '" font-weight="700">' +
+      label +
+      '</text><text x="10" y="' +
+      (nonny ? 46 : 48) +
+      '" font-size="' +
+      markSize +
+      '">' +
+      mark +
+      "</text>";
+    return '<g fill="' + color + '" font-family="Outfit, Trebuchet MS, sans-serif">' + one + '<g transform="rotate(180 70 98)">' + one + "</g></g>";
+  }
+
+  function pipMark(mark, color, x, y, flip) {
+    const spin = flip ? ' transform="rotate(180 ' + x + " " + y + ')"' : "";
+    return (
+      '<text x="' +
+      x +
+      '" y="' +
+      y +
+      '" text-anchor="middle" dominant-baseline="middle" font-size="' +
+      (nonny ? 24 : 30) +
+      '" fill="' +
+      color +
+      '"' +
+      spin +
+      ">" +
+      mark +
+      "</text>"
+    );
+  }
+
+  function cardSvg(c) {
+    if (!c) return backSvg();
+    const suit = c.wild ? c.wild.suit : c.suit;
+    const rank = c.wild ? "6" : c.rank;
+    const color = ink(suit);
+    const mark = SUIT_MARK[suit] || "";
+    const label = RANK_LABEL[rank] || "?";
+    let body = "";
+    if (rank === "a") {
+      body =
+        '<text x="70" y="108" text-anchor="middle" dominant-baseline="middle" font-size="' +
+        (nonny ? 92 : 76) +
+        '" fill="' +
+        color +
+        '">' +
+        mark +
+        "</text>";
+    } else if (rank === "j" || rank === "q" || rank === "k" || rank === "6") {
+      body =
+        '<text x="70" y="96" text-anchor="middle" font-family="Outfit, Trebuchet MS, sans-serif" font-size="58" font-weight="700" fill="' +
+        color +
+        '">' +
+        label +
+        '</text><text x="70" y="142" text-anchor="middle" font-size="36" fill="' +
+        color +
+        '">' +
+        mark +
+        "</text>";
+    } else {
+      body = ((nonny && NONNY_PIPS[rank]) || PIPS[rank] || [])
+        .map(function (p) {
+          return pipMark(mark, color, p[0], p[1], p[2]);
+        })
+        .join("");
+    }
+    const unknown = c.wild ? '<text x="70" y="184" text-anchor="middle" font-size="11" font-family="Georgia, serif" fill="#555">unknown</text>' : "";
+    return (
+      svgOpen() +
+      '<rect x="0" y="0" width="140" height="196" rx="10" fill="#fbfbf8"/>' +
+      corner(label, mark, color) +
+      body +
+      unknown +
+      "</svg>"
+    );
+  }
+
+  function stacksHtml(n) {
+    if (!n) return "";
+    const tilts = [-6, 5, -3, 6, -4, 3, 5, -5];
+    let html = '<div class="solo-won" aria-label="' + n + ' tricks">';
+    for (let i = 0; i < n; i++) {
+      html +=
+        '<div class="solo-stack" style="transform:rotate(' +
+        tilts[i % tilts.length] +
+        "deg);z-index:" +
+        (i + 1) +
+        '">' +
+        backSvg() +
+        "</div>";
+    }
+    return html + "</div>";
   }
 
   function normalizeCode(raw) {
@@ -53,27 +331,286 @@
     return out;
   }
 
-  function blip(freqs, dur) {
-    if (!soundOn) return;
+  function ensureAudio() {
     const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
+    if (!AC) return null;
     if (!audioCtx) audioCtx = new AC();
     if (audioCtx.state === "suspended") audioCtx.resume();
+    return audioCtx;
+  }
+
+  function blip(freqs, dur, amp) {
+    if (!soundOn) return;
+    if (!ensureAudio()) return;
     const now = audioCtx.currentTime;
+    const peak = amp || 0.05;
     freqs.forEach(function (f, i) {
       const o = audioCtx.createOscillator();
       const g = audioCtx.createGain();
       o.type = "triangle";
       o.frequency.value = f;
-      const t0 = now + i * 0.06;
+      const t0 = now + i * 0.055;
       g.gain.setValueAtTime(0.0001, t0);
-      g.gain.exponentialRampToValueAtTime(0.05, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(peak, t0 + 0.02);
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
       o.connect(g);
       g.connect(audioCtx.destination);
       o.start(t0);
-      o.stop(t0 + dur);
+      o.stop(t0 + dur + 0.02);
     });
+  }
+
+  function noiseHit(freq, dur, amp) {
+    if (!soundOn || !ensureAudio()) return;
+    const now = audioCtx.currentTime;
+    const len = Math.floor(audioCtx.sampleRate * dur);
+    const buffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const src = audioCtx.createBufferSource();
+    src.buffer = buffer;
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = freq;
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(amp, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(audioCtx.destination);
+    src.start(now);
+  }
+
+  function midi(n) {
+    return 440 * Math.pow(2, (n - 69) / 12);
+  }
+
+  function pianoNote(note, when, vel) {
+    const freq = midi(note);
+    const weight = [1, 0.28, 0.13, 0.07, 0.035, 0.018];
+    for (let n = 1; n <= weight.length; n++) {
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = "sine";
+      o.frequency.value = freq * n * (1 + 0.00012 * n * n);
+      const peak = Math.max(0.0002, vel * weight[n - 1]);
+      const decay = (2.6 + (note < 55 ? 1.2 : 0)) / Math.sqrt(n);
+      g.gain.setValueAtTime(0.0001, when);
+      g.gain.exponentialRampToValueAtTime(peak, when + 0.012);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0001, peak * 0.32), when + 0.1);
+      g.gain.exponentialRampToValueAtTime(0.0001, when + decay);
+      o.connect(g);
+      g.connect(jazz.master);
+      o.start(when);
+      o.stop(when + decay + 0.04);
+    }
+    const len = Math.floor(audioCtx.sampleRate * 0.025);
+    const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = "highpass";
+    filter.frequency.value = 1400;
+    const hammer = audioCtx.createGain();
+    hammer.gain.value = vel * 0.22;
+    src.connect(filter);
+    filter.connect(hammer);
+    hammer.connect(jazz.master);
+    src.start(when);
+  }
+
+  function ensureJazz() {
+    if (jazz || !ensureAudio()) return jazz;
+    const master = audioCtx.createGain();
+    master.gain.value = 0;
+    master.connect(audioCtx.destination);
+    jazz = { master: master, timer: null, chord: 0 };
+    return jazz;
+  }
+
+  function applyJazzGain() {
+    if (!jazz || !audioCtx) return;
+    const level = soundOn ? (jazzVolume / 100) * 0.7 : 0;
+    jazz.master.gain.setTargetAtTime(level, audioCtx.currentTime, 0.12);
+  }
+
+  function schedulePiano(sec) {
+    if (!jazz) return;
+    clearTimeout(jazz.timer);
+    jazz.timer = setTimeout(jazzTick, sec * 1000);
+  }
+
+  function musicStyle() {
+    const id = (match && match.contract) || (view && view.contract) || "";
+    const styles = {
+      frock: { rest: 0.36, notes: 2, bass: true, hat: 0, bell: false, ride: false, horn: 0, gap: 1.45, spread: 1.5, pluck: true },
+      "club-frock": { rest: 0.32, notes: 2, bass: true, hat: 1, bell: false, ride: false, horn: 0, gap: 1.3, spread: 1.3, pluck: true },
+      nolo: { rest: 0.5, notes: 2, bass: true, hat: 0, bell: false, ride: false, horn: 0, gap: 1.9, spread: 2.1, low: true },
+      wedding: { rest: 0.22, notes: 2, bass: false, hat: 0, bell: true, ride: false, horn: 0, gap: 1.25, spread: 1.15 },
+      solo: { rest: 0.28, notes: 3, bass: true, hat: 1, bell: false, ride: false, horn: 0, gap: 1.25, spread: 1.2 },
+      updibuck: { rest: 0.2, notes: 3, bass: true, hat: 2, bell: false, ride: false, horn: 0, gap: 1.05, spread: 0.9, odd: true },
+      grando: { rest: 0.18, notes: 3, bass: true, hat: 2, bell: false, ride: true, horn: 0, gap: 1.0, spread: 0.85 },
+      "solo-du": { rest: 0.12, notes: 4, bass: true, hat: 3, bell: false, ride: true, horn: 0.4, gap: 0.82, spread: 0.55 },
+      "grando-du": { rest: 0.08, notes: 4, bass: true, hat: 3, bell: false, ride: true, horn: 0.55, gap: 0.72, spread: 0.45 },
+    };
+    return styles[id] || { rest: 0.44, notes: 2, bass: false, hat: 0, bell: false, ride: false, horn: 0, gap: 1.7, spread: 2.2 };
+  }
+
+  function chime(freq, when, vel) {
+    busNote("sine", freq, when, vel, 0.85);
+    busNote("triangle", freq * 2.01, when, vel * 0.22, 0.55);
+  }
+
+  function busNote(type, freq, when, vel, decay) {
+    if (!jazz || !audioCtx) return;
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = type;
+    o.frequency.value = freq;
+    const peak = Math.max(0.00015, vel);
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.exponentialRampToValueAtTime(peak, when + 0.018);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + decay);
+    o.connect(g);
+    g.connect(jazz.master);
+    o.start(when);
+    o.stop(when + decay + 0.03);
+  }
+
+  function bassNote(note, when, vel) {
+    busNote("triangle", midi(note), when, vel, 0.4);
+    busNote("sine", midi(note) * 0.5, when, vel * 0.4, 0.34);
+  }
+
+  function shaker(when, vel) {
+    if (!jazz || !audioCtx) return;
+    const len = Math.floor(audioCtx.sampleRate * 0.055);
+    const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.value = 6200;
+    filter.Q.value = 0.7;
+    const g = audioCtx.createGain();
+    g.gain.value = vel;
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(jazz.master);
+    src.start(when);
+  }
+
+  function ride(when, vel) {
+    busNote("triangle", 1480, when, vel * 0.4, 0.16);
+    shaker(when, vel * 0.3);
+  }
+
+  function hornStab(note, when, vel) {
+    if (!jazz || !audioCtx) return;
+    const o = audioCtx.createOscillator();
+    const over = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    const filter = audioCtx.createBiquadFilter();
+    o.type = "sawtooth";
+    over.type = "triangle";
+    o.frequency.value = midi(note);
+    over.frequency.value = midi(note) * 2;
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(480, when);
+    filter.frequency.exponentialRampToValueAtTime(1600, when + 0.07);
+    filter.frequency.exponentialRampToValueAtTime(640, when + 0.32);
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vel), when + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + 0.4);
+    o.connect(filter);
+    over.connect(filter);
+    filter.connect(g);
+    g.connect(jazz.master);
+    o.start(when);
+    over.start(when);
+    o.stop(when + 0.46);
+    over.stop(when + 0.46);
+  }
+
+  function jazzTick() {
+    if (!jazz || !audioCtx) return;
+    if (!soundOn || jazzVolume <= 0) return schedulePiano(1.6);
+    const now = audioCtx.currentTime + 0.04;
+    const style = musicStyle();
+    const roll = Math.random();
+    if (roll < style.rest) return schedulePiano(style.gap + Math.random() * style.spread);
+    const chord = VOICINGS[jazz.chord % VOICINGS.length].map(function (n) {
+      return style.low ? n - 5 : style.odd ? n + 1 : n;
+    });
+    if (roll < style.rest + 0.24) {
+      const note = chord[Math.floor(Math.random() * chord.length)] + (Math.random() < 0.25 ? 12 : 0);
+      if (style.bell) chime(midi(note + 12), now, 0.02);
+      else if (style.pluck) busNote("triangle", midi(note), now, 0.03, 0.22);
+      else pianoNote(note, now, 0.028);
+      if (style.hat) shaker(now, 0.01);
+      return schedulePiano(style.gap * 0.65 + Math.random() * 0.8);
+    }
+    jazz.chord += 1;
+    chord
+      .slice()
+      .sort(function () {
+        return Math.random() - 0.5;
+      })
+      .slice(0, style.notes)
+      .sort(function (a, b) {
+        return a - b;
+      })
+      .forEach(function (n, i) {
+        const when = now + i * 0.045;
+        if (style.bell) chime(midi(n + 12), when, 0.018);
+        else if (style.pluck) busNote("triangle", midi(n + 12), when, 0.026, 0.28);
+        else pianoNote(n, when, 0.024);
+      });
+    if (style.bass) bassNote(chord[0] - 12, now, style.ride ? 0.04 : 0.03);
+    if (style.hat) {
+      for (let i = 0; i < style.hat; i++) shaker(now + i * 0.22, 0.009 + style.hat * 0.002);
+    }
+    if (style.ride) ride(now + 0.18, 0.014);
+    if (style.horn && Math.random() < style.horn) hornStab(chord[chord.length - 1], now + 0.05, 0.012);
+    schedulePiano(style.gap + Math.random() * style.spread);
+  }
+
+  function startJazz() {
+    if (!soundOn) return;
+    const bed = ensureJazz();
+    if (!bed) return;
+    applyJazzGain();
+    if (bed.timer) return;
+    schedulePiano(0.9);
+  }
+
+  function pokeJazz() {
+    if (!soundOn) return;
+    const fresh = !jazz || !jazz.timer;
+    const suspended = !audioCtx || audioCtx.state === "suspended";
+    startJazz();
+    if (!audioCtx) return;
+    const greet = function () {
+      applyJazzGain();
+      if (!(fresh || suspended)) return;
+      const now = audioCtx.currentTime + 0.05;
+      [55, 62, 65, 69].forEach(function (n, i) {
+        pianoNote(n, now + i * 0.03, 0.036);
+      });
+    };
+    if (audioCtx.state === "suspended") audioCtx.resume().then(greet);
+    else greet();
+  }
+
+  function stopJazz() {
+    if (!jazz) return;
+    clearTimeout(jazz.timer);
+    jazz.timer = null;
+    jazz.master.gain.value = 0;
   }
 
   function topic() {
@@ -103,6 +640,10 @@
       paintGate(msg.error || "Couldn't join that table.");
     }
     if (msg.kind === "bye") return onBye(msg);
+    if (msg.kind === "replace") return onReplace(msg);
+    if (msg.kind === "crown" && msg.to === pid) return onCrown(msg);
+    if (msg.kind === "close") return onClose(msg);
+    if (msg.kind === "chat") return onChat(msg);
     if (msg.kind === "toast" && msg.to === pid) note(msg.error);
   }
 
@@ -153,7 +694,7 @@
     });
     if (known >= 0) return broadcast();
     if (match.phase !== "lobby") return send({ kind: "reject", to: msg.pid, error: "That table has already dealt." });
-    if (match.players.length >= 6) return send({ kind: "reject", to: msg.pid, error: "That table is full (6)." });
+    if (match.players.length >= 7) return send({ kind: "reject", to: msg.pid, error: "That table is full (7)." });
     const name =
       String(msg.name || "Guest")
         .replace(/\s+/g, " ")
@@ -169,10 +710,20 @@
       return p.pid === msg.from;
     });
     if (seat < 0 || !msg.action || msg.action.seat !== seat) return;
-    if (msg.action.type === "deal" && seat !== 0) return;
+    const hostSeat = match.players.findIndex(function (p) {
+      return p.pid === pid;
+    });
+    if (msg.action.type === "deal" && seat !== hostSeat) return;
+    const power = msg.action.type === "play" ? blunderPower(seat, msg.action.cardId) : 0;
     const err = E.act(match, msg.action);
-    if (err) send({ kind: "toast", to: msg.from, error: err });
-    else broadcast();
+    if (err) {
+      punish(seat, msg.action);
+      broadcast();
+      return;
+    }
+    clearSeatFlags(seat);
+    if (power) maybeMad(seat, power);
+    broadcast();
   }
 
   function onBye(msg) {
@@ -182,10 +733,11 @@
     });
     if (seat < 0) return;
     if (match.phase === "lobby") {
+      if (seat < match.dealer) match.dealer -= 1;
+      else if (seat === match.dealer) match.dealer = 0;
       match.players.splice(seat, 1);
-    } else {
-      match.players[seat].away = true;
     }
+    else match.players[seat].away = true;
     broadcast();
   }
 
@@ -204,6 +756,7 @@
   }
 
   function broadcast() {
+    if (match.phase === "done") noteLoser();
     view = E.publicState(match);
     const offers = {};
     if (match.turn != null) {
@@ -212,86 +765,624 @@
       if (match.phase === "trump") {
         offers[match.turn] = {
           kind: "suit",
-          items: E.SUITS.filter(function (s) {
-            return (match.hands[match.turn] || []).some(function (c) {
-              return c.suit === s;
-            });
-          }),
+          items: E.legalTrump(match, match.turn),
         };
       }
     }
-    myOffers = offers[0] || null;
-    mySeat = 0;
-    myHand = (match.hands && match.hands[0]) || [];
+    mySeat = match.players.findIndex(function (p) {
+      return p.pid === pid;
+    });
+    myOffers = offers[mySeat] || null;
+    myHand = mySeat >= 0 && match.hands && match.hands[mySeat] ? match.hands[mySeat] : [];
+    const timing = collectTiming();
+    view.collectPause = timing.pause;
+    view.collectSweep = timing.sweep;
+    publishExtras();
     send({ kind: "state", snap: { pub: view, hands: match.hands, offers: offers } });
     sounds(view);
     paint();
     scheduleBot();
   }
 
+  function brass(freq, when, dur, amp) {
+    const o = audioCtx.createOscillator();
+    const over = audioCtx.createOscillator();
+    const filter = audioCtx.createBiquadFilter();
+    const g = audioCtx.createGain();
+    const overGain = audioCtx.createGain();
+    o.type = "sawtooth";
+    over.type = "triangle";
+    o.frequency.value = freq;
+    over.frequency.value = freq * 2;
+    overGain.gain.value = 0.28;
+    filter.type = "lowpass";
+    filter.Q.value = 7;
+    filter.frequency.setValueAtTime(260, when);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(1100, freq * 4.2), when + Math.min(0.08, dur * 0.3));
+    filter.frequency.exponentialRampToValueAtTime(Math.max(420, freq * 1.5), when + dur);
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.exponentialRampToValueAtTime(amp, when + 0.025);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, amp * 0.5), when + dur * 0.5);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+    o.connect(filter);
+    over.connect(overGain);
+    overGain.connect(filter);
+    filter.connect(g);
+    g.connect(audioCtx.destination);
+    o.start(when);
+    over.start(when);
+    o.stop(when + dur + 0.05);
+    over.stop(when + dur + 0.05);
+  }
+
+  function fanfare(notes, step, dur, amp) {
+    const now = audioCtx.currentTime;
+    notes.forEach(function (freq, i) {
+      brass(freq, now + i * step, dur, amp);
+    });
+  }
+
+  function chipBell(freq, when, dur, amp) {
+    [1, 2.02, 2.78, 4.1].forEach(function (mult, n) {
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      const filter = audioCtx.createBiquadFilter();
+      o.type = "square";
+      o.frequency.value = freq * mult;
+      filter.type = "lowpass";
+      filter.frequency.value = 1800;
+      const peak = amp * (n === 0 ? 0.7 : 0.16 / n);
+      g.gain.setValueAtTime(0.0001, when);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), when + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, when + dur * (0.45 + n * 0.12));
+      o.connect(filter);
+      filter.connect(g);
+      g.connect(audioCtx.destination);
+      o.start(when);
+      o.stop(when + dur + 0.02);
+    });
+  }
+
+  function weddingBells() {
+    const now = audioCtx.currentTime;
+    chipBell(988, now, 0.42, 0.04);
+    chipBell(1318, now + 0.14, 0.36, 0.034);
+    chipBell(1568, now + 0.28, 0.4, 0.03);
+  }
+
+  function gruntBid(notes) {
+    if (!ensureAudio()) return;
+    const now = audioCtx.currentTime;
+    notes.forEach(function (freq, i) {
+      const t = now + i * 0.15;
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      const filter = audioCtx.createBiquadFilter();
+      o.type = "sawtooth";
+      o.frequency.setValueAtTime(freq, t);
+      o.frequency.exponentialRampToValueAtTime(Math.max(55, freq * 0.68), t + 0.12);
+      filter.type = "bandpass";
+      filter.frequency.setValueAtTime(420, t);
+      filter.frequency.exponentialRampToValueAtTime(780, t + 0.05);
+      filter.Q.value = 4;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.038, t + 0.018);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
+      o.connect(filter);
+      filter.connect(g);
+      g.connect(audioCtx.destination);
+      o.start(t);
+      o.stop(t + 0.15);
+    });
+  }
+
+  function playCue(kind) {
+    if (!soundOn) return;
+    const nowMs = Date.now();
+    if (kind === lastCueKind && nowMs - lastCueAt < 420) return;
+    lastCueAt = nowMs;
+    lastCueKind = kind;
+    const run = function () {
+      if (kind === "pass") gruntBid([118]);
+      else if (kind === "solo-du") gruntBid([168, 142, 206]);
+      else if (kind === "grando-du") gruntBid([112, 92, 148]);
+      else if (kind === "frock") gruntBid([156]);
+      else if (kind === "club-frock") gruntBid([146, 112]);
+      else if (kind === "nolo") gruntBid([174, 128]);
+      else if (kind === "wedding") weddingBells();
+      else if (kind === "solo") gruntBid([162, 196]);
+      else if (kind === "updibuck") gruntBid([186, 148, 210]);
+      else if (kind === "grando") gruntBid([124, 98]);
+      else if (kind === "trick") blip([523, 659, 784], 0.18, 0.08);
+      else if (kind === "score") {
+        const t = audioCtx.currentTime;
+        chipBell(784, t, 0.28, 0.055);
+        chipBell(988, t + 0.07, 0.34, 0.05);
+        chipBell(1318, t + 0.14, 0.42, 0.04);
+      } else if (kind === "lost") {
+        noiseHit(240, 0.14, 0.22);
+        blip([220, 175], 0.14, 0.035);
+      }
+      else if (kind === "shuffle") {
+        noiseHit(1600, 0.07, 0.22);
+        setTimeout(function () {
+          noiseHit(900, 0.08, 0.2);
+        }, 45);
+        setTimeout(function () {
+          noiseHit(1300, 0.06, 0.16);
+        }, 95);
+      } else if (kind === "call") fanfare([494, 659], 0.12, 0.2, 0.1);
+      else blip([440, 587], 0.12, 0.06);
+    };
+    if (!ensureAudio()) return;
+    if (audioCtx.state === "suspended") audioCtx.resume().then(run);
+    else run();
+  }
+
+  function noteSpeech(line) {
+    let name = "";
+    let text = "";
+    let matchLine = line.match(/^(.*) bids ([^.]+)\.$/);
+    if (matchLine) {
+      name = matchLine[1];
+      text = matchLine[2];
+    } else if ((matchLine = line.match(/^(.*) names ([^.]+)\.$/)) && matchLine[2] !== "trump") {
+      name = matchLine[1];
+      text = matchLine[2];
+    } else if ((matchLine = line.match(/^(.*) calls the ([^.]+)\./))) {
+      name = matchLine[1];
+      text = matchLine[2];
+    } else if ((matchLine = line.match(/^(.*) passes\.$/))) {
+      name = matchLine[1];
+      text = "Pass";
+    } else return;
+    const players = (view && view.players) || (match && match.players) || [];
+    const seat = players.findIndex(function (p) {
+      return p && p.name === name;
+    });
+    if (seat < 0) return;
+    const token = ++speechToken;
+    speech = { seat: seat, text: text };
+    clearTimeout(speechTimer);
+    speechTimer = setTimeout(function () {
+      if (token !== speechToken) return;
+      speech = null;
+      paint();
+    }, 2400);
+  }
+
+  function sayHtml(seat) {
+    if (!speech || speech.seat !== seat) return "";
+    return '<span class="solo-say">' + esc(speech.text) + "</span>";
+  }
+
   function sounds(next) {
-    const line = (next.log || []).slice(-1)[0] || "";
-    if (line && line !== lastLog) {
-      if (/takes the trick/.test(line)) blip([523, 659, 784], 0.18);
-      else if (/bids|deals|names|calls|goes through|stops|Made|Set|loser/.test(line)) blip([440], 0.08);
-      else blip([620], 0.05);
-    }
-    lastLog = line;
-    lastTrick = (next.trick || []).length;
+    const trickN = (next.trick || []).length;
+    if (trickN > lastTrickN) noiseHit(1800, 0.06, 0.16);
+    const log = next.log || [];
+    let start = 0;
+    if (heardLog.length) {
+      const tail = heardLog[heardLog.length - 1];
+      const idx = log.lastIndexOf(tail);
+      start = idx === -1 ? log.length : idx + 1;
+    } else start = log.length;
+    heardLog = log.slice();
+    log.slice(start).forEach(function (line) {
+      noteSpeech(line);
+      if (/bids Solo-du/.test(line)) playCue("solo-du");
+      else if (/bids Grando-du/.test(line)) playCue("grando-du");
+      else if (/passes/.test(line)) playCue("pass");
+      else if (/bids Club frock/.test(line)) playCue("club-frock");
+      else if (/bids Frock/.test(line)) playCue("frock");
+      else if (/bids Nolo/.test(line)) playCue("nolo");
+      else if (/bids Wedding/.test(line)) playCue("wedding");
+      else if (/bids Solo/.test(line)) playCue("solo");
+      else if (/bids Updibuck/.test(line)) playCue("updibuck");
+      else if (/bids Grando/.test(line)) playCue("grando");
+      else if (/names |calls the /.test(line)) playCue("call");
+      else if (/^Set\./.test(line)) playCue("lost");
+      else if (/deals|goes through|stops|Made|loser/.test(line)) playCue("other");
+    });
+    lastTrickN = trickN;
+  }
+
+  function delayFor(kind) {
+    const range = (kind === "collect" ? COLLECT : SPEED)[botSpeed] || SPEED.normal;
+    return range[0] + Math.random() * (range[1] - range[0]);
+  }
+
+  function collectTiming() {
+    const sweep = Math.round(delayFor("collect"));
+    return { pause: Math.round(sweep * 0.42), sweep: sweep };
   }
 
   function scheduleBot() {
     clearTimeout(botTimer);
     if (!isHost || !match) return;
+    if (match.phase === "collect") {
+      const pause = view && view.collectPause != null ? view.collectPause : 420;
+      const sweep = view && view.collectSweep != null ? view.collectSweep : 980;
+      botTimer = setTimeout(runAutomatic, pause + sweep + 240);
+      return;
+    }
+    if (match.phase === "scored") {
+      botTimer = setTimeout(runAutomatic, 3600);
+      return;
+    }
     const seat = match.turn;
-    const auto = match.phase === "scored";
     const actor = seat != null ? match.players[seat] : null;
     const away = actor && (actor.bot || actor.away);
-    if (!away && !auto) return;
-    botTimer = setTimeout(runAutomatic, auto ? 2200 : 480);
+    if (!away) return;
+    botTimer = setTimeout(runAutomatic, delayFor("play"));
+  }
+
+  function tableIsBots() {
+    if (!match) return false;
+    const seats =
+      match.active && match.active.length
+        ? match.active
+        : match.players.map(function (p, i) {
+            return i;
+          });
+    return (
+      seats.length > 0 &&
+      seats.every(function (s) {
+        return match.players[s] && match.players[s].bot;
+      })
+    );
+  }
+
+  function calledId(seat, legal) {
+    const call = match.partnerCall;
+    if (!call || match.partnerPlayed) return null;
+    const hand = match.hands[seat] || [];
+    for (let i = 0; i < hand.length; i++) {
+      const c = hand[i];
+      if (legal.indexOf(c.id) === -1) continue;
+      const hit = call.unknown ? c.wild && c.wild.suit === call.suit : !c.wild && c.rank === call.rank && c.suit === call.suit;
+      if (hit) return c.id;
+    }
+    return null;
+  }
+
+  function suitTally(hand) {
+    const n = { c: 0, s: 0, h: 0, d: 0 };
+    (hand || []).forEach(function (c) {
+      if (c && n[c.suit] != null) n[c.suit] += 1;
+    });
+    return n;
+  }
+
+  function longestSuit(hand) {
+    const n = suitTally(hand);
+    let best = "c";
+    E.SUITS.forEach(function (s) {
+      if (n[s] > n[best]) best = s;
+    });
+    return { suit: best, count: n[best] };
+  }
+
+  function pickTrump(seat, level) {
+    const hand = match.hands[seat] || [];
+    const held = E.legalTrump(match, seat);
+    if (!held.length) return null;
+    if (level === "easy") return held[0];
+    const long = longestSuit(hand).suit;
+    return held.indexOf(long) === -1 ? held[0] : long;
+  }
+
+  function pickBid(seat, bids, level) {
+    if (!bids || !bids.length) return "pass";
+    if (bids.indexOf("pass") === -1) return bids[0];
+    const hand = match.hands[seat] || [];
+    const queens =
+      hand.some(function (c) {
+        return c.id === "qc";
+      }) &&
+      hand.some(function (c) {
+        return c.id === "qs";
+      });
+    const long = longestSuit(hand).count;
+    if (level === "easy") return "pass";
+    if (queens && bids.indexOf("wedding") !== -1) return "wedding";
+    if (long >= 5 && bids.indexOf("solo") !== -1) return "solo";
+    if (isSigrist(level) && long >= 4 && bids.indexOf("solo") !== -1) return "solo";
+    if (long >= 4 && bids.indexOf("frock") !== -1) return "frock";
+    return "pass";
+  }
+
+  function isSigrist(level) {
+    return level === "sigrist" || level === "sharp";
+  }
+
+  function cardStrength(card) {
+    return E.strength(card, match.trump, match.leadSuit, match.partnerCall);
+  }
+
+  function pickMisere(seat, cards) {
+    if (!match.trick.length) return cards[0].id;
+    let best = -1;
+    let bidderWinning = false;
+    let bidderPlayed = false;
+    match.trick.forEach(function (play) {
+      const s = cardStrength(play.card);
+      if (s > best) {
+        best = s;
+        bidderWinning = play.seat === match.bidder;
+      }
+      if (play.seat === match.bidder) bidderPlayed = true;
+    });
+    if (seat === match.bidder || (bidderPlayed && bidderWinning)) {
+      for (let i = cards.length - 1; i >= 0; i--) {
+        if (cardStrength(cards[i]) < best) return cards[i].id;
+      }
+      return cards[0].id;
+    }
+    return cards[0].id;
+  }
+
+  function rankedPlays(seat, legal) {
+    const hand = match.hands[seat] || [];
+    const cards = [];
+    legal.forEach(function (id) {
+      const found = hand.find(function (c) {
+        return c.id === id;
+      });
+      if (found) cards.push(found);
+    });
+    cards.sort(function (a, b) {
+      return E.strength(a, match.trump, match.leadSuit, match.partnerCall) - E.strength(b, match.trump, match.leadSuit, match.partnerCall);
+    });
+    return cards;
+  }
+
+  function pickPlay(seat, legal, level) {
+    const must = calledId(seat, legal);
+    if (must) return must;
+    const cards = rankedPlays(seat, legal);
+    if (!cards.length) return legal[legal.length - 1];
+    if (level === "easy") return cards[0].id;
+    if (match.contract === "nolo" || match.contract === "updibuck") return pickMisere(seat, cards);
+    const high = cards[cards.length - 1];
+    if (!isSigrist(level)) return seat === match.bidder ? high.id : cards[Math.min(1, cards.length - 1)].id;
+    if (!match.trick.length) return seat === match.bidder || seat === match.partnerSeat ? high.id : cards[0].id;
+    let best = -1;
+    match.trick.forEach(function (play) {
+      const s = E.strength(play.card, match.trump, match.leadSuit, match.partnerCall);
+      if (s > best) best = s;
+    });
+    for (let i = 0; i < cards.length; i++) {
+      if (E.strength(cards[i], match.trump, match.leadSuit, match.partnerCall) > best) return cards[i].id;
+    }
+    return cards[0].id;
+  }
+
+  function publishExtras() {
+    if (!match.settings) match.settings = { faceUp: false, randomDealer: true, showCode: true };
+    view.settings = match.settings;
+    view.faceUp = !!match.settings.faceUp || !!match.autopilot;
+    view.autopilot = !!match.autopilot;
+    view.rebuke = match.rebuke || null;
+    view.taunt = match.taunt || null;
+    view.locks = match.locks || {};
+    view.hostPid = pid;
+    if (view.faceUp || match.reveal) {
+      view.reveal = true;
+      view.hands = match.hands;
+    }
+  }
+
+  function sourNotes() {
+    if (!soundOn || !ensureAudio()) return;
+    const now = audioCtx.currentTime + 0.02;
+    brass(415, now, 0.28, 0.07);
+    brass(466, now + 0.08, 0.32, 0.06);
+  }
+
+  function describeTry(action) {
+    if (!action) return "do that";
+    if (action.type === "bid") {
+      const info = E.BID_INFO[action.bid];
+      return "bid " + (info ? info.label : "that");
+    }
+    if (action.type === "play") {
+      const card = E.card ? E.card(action.cardId) : { id: action.cardId, rank: action.cardId[0], suit: action.cardId[1] };
+      return "play the " + E.label(card);
+    }
+    if (action.type === "trump") return "name " + (E.SUIT_NAME[action.suit] || "that suit");
+    if (action.type === "call") return "call that partner";
+    return "do that";
+  }
+
+  function laughPower(action) {
+    if (!action) return 0.5;
+    if (action.type === "play") {
+      const lead = match.trick && match.trick[0];
+      const queen = lead && (lead.card.id === "qc" || lead.card.id === "qs") && match.trick.length === 1;
+      return queen ? 0.32 : 0.92;
+    }
+    if (action.type === "bid") {
+      const cur = match.contract;
+      const rank = E.BID_INFO[action.bid]
+        ? { pass: 0, frock: 2, nolo: 3, "club-frock": 4, wedding: 5, solo: 6, updibuck: 7, grando: 8, "solo-du": 9, "grando-du": 10 }[action.bid]
+        : 0;
+      const current = cur
+        ? { pass: 0, frock: 2, nolo: 3, "club-frock": 4, wedding: 5, solo: 6, updibuck: 7, grando: 8, "solo-du": 9, "grando-du": 10 }[cur] || 0
+        : 0;
+      if (action.bid === "nolo" && (cur === "club-frock" || cur === "frock")) return 0.28;
+      if ((action.bid === "frock" || action.bid === "pass" || action.bid === "nolo") && current >= 5) return 0.95;
+      return Math.max(0.3, Math.min(1, 0.34 + Math.max(0, current - rank) * 0.12));
+    }
+    return 0.45;
+  }
+
+  function sigristSeats(except) {
+    const seats = [];
+    match.players.forEach(function (p, i) {
+      if (i !== except && p.bot && isSigrist(p.level)) seats.push(i);
+    });
+    return seats;
+  }
+
+  function showTaunt(seats, kind, power, text) {
+    match.taunt = { seats: seats, kind: kind, power: power, text: text, at: Date.now() };
+    if (tauntTimer) clearTimeout(tauntTimer);
+    tauntTimer = setTimeout(function () {
+      tauntTimer = null;
+      if (match) match.taunt = null;
+      if (view) view.taunt = null;
+      if (view) paint();
+    }, 900);
+  }
+
+  function chuckle(exceptSeat, power) {
+    const seats = sigristSeats(exceptSeat);
+    if (!seats.length || Math.random() > 0.34) return;
+    const text = power > 0.72 ? "Ha Ha Ha" : power > 0.4 ? "Ha Ha" : "Ha";
+    showTaunt(seats, "laugh", power, text);
+  }
+
+  function maybeMad(seat, power) {
+    if (power < 0.22 || Math.random() > power * 0.45) return;
+    const seats = sigristSeats(seat);
+    if (!seats.length) return;
+    showTaunt(seats, "mad", power, power > 0.7 ? "Hmph!" : "Hmph");
+  }
+
+  function punish(seat, action) {
+    const player = match.players[seat];
+    const name = player ? player.name : "Someone";
+    match.rebuke = { seat: seat, text: name + " tried to " + describeTry(action) };
+    if (!match.locks) match.locks = {};
+    if (!match.locks[seat]) match.locks[seat] = { bids: [], cards: [] };
+    if (action && action.type === "bid" && action.bid && match.locks[seat].bids.indexOf(action.bid) === -1) match.locks[seat].bids.push(action.bid);
+    if (action && action.type === "play" && action.cardId && match.locks[seat].cards.indexOf(action.cardId) === -1)
+      match.locks[seat].cards.push(action.cardId);
+    chuckle(seat, laughPower(action));
+    sourNotes();
+  }
+
+  function clearSeatFlags(seat) {
+    if (match.locks) delete match.locks[seat];
+    if (match.rebuke && match.rebuke.seat === seat) match.rebuke = null;
+  }
+
+  function blunderPower(seat, cardId) {
+    if (!match || match.phase !== "play" || !cardId) return 0;
+    const legal = E.legalPlays(match, seat);
+    if (legal.indexOf(cardId) === -1) return 0;
+    const ideal = pickPlay(seat, legal, "sigrist");
+    if (ideal === cardId) return 0;
+    const cards = rankedPlays(seat, legal);
+    const played = cards.find(function (c) {
+      return c.id === cardId;
+    });
+    const best = cards.find(function (c) {
+      return c.id === ideal;
+    });
+    if (!played || !best) return 0.2;
+    const playedStrength = cardStrength(played);
+    const bestStrength = cardStrength(best);
+    let winning = -1;
+    (match.trick || []).forEach(function (play) {
+      const s = cardStrength(play.card);
+      if (s > winning) winning = s;
+    });
+    const zero = match.contract === "nolo" || match.contract === "updibuck";
+    if (zero && seat === match.bidder && winning >= 0 && playedStrength > winning && bestStrength < winning) return 0.88;
+    if (!zero && (seat === match.bidder || seat === match.partnerSeat) && bestStrength > winning && playedStrength <= winning) return 0.74;
+    if (winning >= 0 && playedStrength > winning && bestStrength > winning && playedStrength > bestStrength + 2) return 0.36;
+    return 0.18;
+  }
+
+  function easySlip(seat, level) {
+    if (level !== "easy") return null;
+    if (match.easyLeft == null) match.easyLeft = 1 + Math.floor(Math.random() * 3);
+    if (match.easyLeft <= 0 || Math.random() > 0.022) return null;
+    let slip = null;
+    if (match.phase === "bid") {
+      const legal = E.legalBids(match, seat);
+      const bad = ALL_BIDS.filter(function (id) {
+        return legal.indexOf(id) === -1;
+      });
+      if (bad.length) slip = { seat: seat, type: "bid", bid: bad[Math.floor(Math.random() * bad.length)] };
+    } else if (match.phase === "play") {
+      const legal = E.legalPlays(match, seat);
+      const bad = (match.hands[seat] || []).filter(function (c) {
+        return legal.indexOf(c.id) === -1;
+      });
+      if (bad.length) {
+        const card = bad[Math.floor(Math.random() * bad.length)];
+        slip = { seat: seat, type: "play", cardId: card.id };
+      }
+    }
+    if (!slip) return null;
+    match.easyLeft -= 1;
+    return slip;
   }
 
   function runAutomatic() {
     if (!isHost || !match) return;
+    if (match.phase === "collect") {
+      E.act(match, { seat: 0, type: "collect" });
+      return broadcast();
+    }
     if (match.phase === "scored") {
-      E.act(match, { seat: 0, type: "deal" });
+      const seat = match.players.findIndex(function (p) {
+        return p.pid === pid;
+      });
+      E.act(match, { seat: seat < 0 ? 0 : seat, type: "deal" });
       return broadcast();
     }
     const seat = match.turn;
     const actor = match.players[seat];
     if (!actor || (!actor.bot && !actor.away)) return;
+    const level = actor.level || "fair";
+    const slip = easySlip(seat, level);
+    if (slip) {
+      const slipped = E.act(match, slip);
+      if (slipped) {
+        punish(seat, slip);
+        broadcast();
+        botTimer = setTimeout(runAutomatic, 1100);
+        return;
+      }
+    }
     let action = null;
     if (match.phase === "bid") {
-      const bids = E.legalBids(match, seat);
-      const bid = bids.indexOf("pass") === -1 ? bids[0] : "pass";
-      action = { seat: seat, type: "bid", bid: bid };
-    } else if (match.phase === "are-they") action = { seat: seat, type: "yes", yes: true };
-    else if (match.phase === "frock-nolo") action = { seat: seat, type: "choice", choice: "clubs" };
-    else if (match.phase === "trump") {
-      const suit = E.SUITS.find(function (s) {
-        return (match.hands[seat] || []).some(function (c) {
-          return c.suit === s;
-        });
-      });
-      action = { seat: seat, type: "trump", suit: suit };
-    } else if (match.phase === "call") {
-      const call = (E.legalCalls(match) || [])[0];
-      if (call && call.unknown) call.cardId = match.hands[seat][0].id;
+      action = { seat: seat, type: "bid", bid: pickBid(seat, E.legalBids(match, seat), level) };
+    } else if (match.phase === "are-they") action = { seat: seat, type: "yes", yes: level !== "easy" };
+    else if (match.phase === "frock-nolo") action = { seat: seat, type: "choice", choice: level === "easy" ? "nolo" : "clubs" };
+    else if (match.phase === "trump") action = { seat: seat, type: "trump", suit: pickTrump(seat, level) || "c" };
+    else if (match.phase === "call") {
+      const calls = E.legalCalls(match) || [];
+      const call = isSigrist(level) ? calls[calls.length - 1] : calls[0];
+      if (call && call.unknown) call.cardId = (match.hands[seat] || [])[0].id;
       action = { seat: seat, type: "call", call: call };
     } else if (match.phase === "play") {
       const legal = E.legalPlays(match, seat);
-      action = { seat: seat, type: "play", cardId: legal[legal.length - 1] };
-    } else if (match.phase === "go-through") action = { seat: seat, type: "go", go: false };
+      action = { seat: seat, type: "play", cardId: pickPlay(seat, legal, level) };
+    } else if (match.phase === "go-through") action = { seat: seat, type: "go", go: isSigrist(level) };
     if (!action) return;
+    const power = action.type === "play" ? blunderPower(seat, action.cardId) : 0;
     const err = E.act(match, action);
     if (err) return note(err);
+    clearSeatFlags(seat);
+    if (power) maybeMad(seat, power);
     broadcast();
   }
 
   function submit(action) {
     if (isHost) {
+      const power = action.type === "play" ? blunderPower(action.seat, action.cardId) : 0;
       const err = E.act(match, action);
-      if (err) return note(err);
+      if (err) {
+        punish(action.seat, action);
+        broadcast();
+        return;
+      }
+      clearSeatFlags(action.seat);
+      if (power) maybeMad(action.seat, power);
       pendingCall = null;
       broadcast();
     } else {
@@ -305,23 +1396,162 @@
     if (el) el.textContent = text;
   }
 
-  function cardButton(c, playable, extra) {
-    const file = E.fileName(c);
-    const cls = "solo-card" + (playable ? " solo-card-playable" : "") + (c.wild ? " solo-card-wild" : "") + (extra || "");
-    const style = file ? " style=\"background-image:url('" + cardBase + file + "')\"" : "";
-    const label = E.label(c);
+  function syncFill() {
+    document.body.classList.toggle("solo-fill", !!wantFill);
+    document.body.classList.toggle("solo-nonny", !!nonny);
+  }
+
+  function homeLink() {
+    const href = root.getAttribute("data-home") || "/games/";
+    return '<a class="solo-home" href="' + esc(href) + '">Home</a>';
+  }
+
+  function codeVisible() {
+    if (!code) return false;
+    if (isHost) return true;
+    if (view && view.settings && view.settings.showCode === false) return false;
+    return true;
+  }
+
+  function bidLabel(id) {
+    const info = E.BID_INFO[id];
+    if (!info) return id;
+    if (id === "pass") return "Pass";
+    return info.label + " (" + String(info.points).replace(/\s+/g, "") + ")";
+  }
+
+  function speakerButton() {
+    const waves = soundOn
+      ? '<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M15.6 9.1a3.5 3.5 0 010 5.8M18 6.8a6.2 6.2 0 010 10.4"/>'
+      : '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M16 8.2l6 7.6M22 8.2l-6 7.6"/>';
     return (
-      '<button type="button" class="' +
-      cls +
+      '<button type="button" class="solo-speaker' +
+      (soundOn ? "" : " is-off") +
+      '" id="solo-sound" aria-label="' +
+      (soundOn ? "Sound on" : "Sound off") +
+      '" aria-pressed="' +
+      (soundOn ? "true" : "false") +
+      '"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M3.5 9.2v5.6h3.4L12 19.2V4.8L6.9 9.2H3.5z"/>' +
+      waves +
+      "</svg></button>"
+    );
+  }
+
+  function optionsBlock() {
+    return (
+      '<div class="solo-menu"><button type="button" class="solo-btn" id="solo-options">Options</button>' +
+      '<div class="solo-options-panel" id="solo-options-panel"' +
+      (optionsOpen ? "" : " hidden") +
+      '><label>Practice speed<select id="solo-speed">' +
+      ["fast", "normal", "slow"]
+        .map(function (id) {
+          const name = id === "fast" ? "Fast" : id === "slow" ? "Slow" : "Normal";
+          return '<option value="' + id + '"' + (botSpeed === id ? " selected" : "") + ">" + name + "</option>";
+        })
+        .join("") +
+      '</select></label><label>Piano<input id="solo-jazz" type="range" min="0" max="100" value="' +
+      jazzVolume +
+      '"></label><label class="solo-check"><input id="solo-nonny" type="checkbox"' +
+      (nonny ? " checked" : "") +
+      '> Nonny mode</label><label class="solo-check"><input id="solo-assist" type="checkbox"' +
+      (assist ? " checked" : "") +
+      "> Assist mode</label>" +
+      (isHost
+        ? '<label>Name length<input id="solo-name-limit" type="number" min="4" max="24" value="' + nameCap() + '"></label>'
+        : "") +
+      (codeVisible()
+        ? '<p class="solo-tablecode">Table <b>' +
+          esc(code.toUpperCase()) +
+          '</b></p><button type="button" class="solo-btn" id="solo-copy">Copy invite</button>'
+        : "") +
+      "</div></div>"
+    );
+  }
+
+  function hashStr(s) {
+    let h = 2166136261;
+    const str = String(s || "hand");
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  function fanMetrics(key) {
+    const h = hashStr(String(key || "hand"));
+    const shapes = [
+      { spread: 4.2, arch: 0.4, bow: 1.15, lean: -0.6, lap: 30, origin: "50% 140%" },
+      { spread: 16, arch: 1.6, bow: 1.25, lean: 1.2, lap: 6, origin: "50% 108%" },
+      { spread: 9, arch: 8.5, bow: 1.85, lean: 0.2, lap: 16, origin: "46% 130%" },
+      { spread: 7, arch: -6.5, bow: 1.55, lean: 0, lap: 18, origin: "54% 90%" },
+      { spread: 12, arch: 3.2, bow: 1.05, lean: 7, lap: 12, origin: "30% 125%" },
+      { spread: 8, arch: 4.8, bow: 1.4, lean: -7, lap: 22, origin: "72% 118%" },
+      { spread: 5.5, arch: 2.2, bow: 0.72, lean: 2.4, lap: 10, origin: "50% 160%" },
+    ];
+    return shapes[h % shapes.length];
+  }
+
+  function fanPose(key, i, total, close) {
+    const shape = fanMetrics(key);
+    const mid = (total - 1) / 2;
+    const t = mid ? (i - mid) / mid : 0;
+    const wob = hashStr(String(key) + ":" + i);
+    if (close) {
+      const spread = Math.min(6.2, Math.max(3.2, shape.spread * 0.5));
+      const lean = Math.max(-1.2, Math.min(1.2, shape.lean * 0.3));
+      const arch = Math.max(-1.6, Math.min(2, shape.arch * 0.28));
+      const edge = Math.pow(Math.abs(t), 1.4);
+      return {
+        rot: t * spread + lean + ((wob % 5) - 2) * 0.18,
+        y: edge * arch + ((wob >>> 4) % 3) - 1,
+        lap: 26 + (shape.lap % 7),
+        origin: "50% 132%",
+      };
+    }
+    const edge = Math.pow(Math.abs(t), shape.bow);
+    return {
+      rot: t * shape.spread + shape.lean + ((wob % 11) - 5) * 0.55,
+      y: edge * shape.arch + ((wob >>> 4) % 7) - 3,
+      lap: shape.lap,
+      origin: shape.origin,
+    };
+  }
+
+  function fanSlot(i, total, inner, key) {
+    const pose = fanPose(key || "me", i, total, true);
+    return (
+      '<div class="solo-fan-slot" style="--fan-lap:' +
+      pose.lap +
+      ";--fan-origin:" +
+      pose.origin +
+      ";transform:translateY(" +
+      pose.y.toFixed(1) +
+      "px) rotate(" +
+      pose.rot.toFixed(1) +
+      "deg);z-index:" +
+      (i + 1) +
+      '">' +
+      inner +
+      "</div>"
+    );
+  }
+
+  function cardButton(c, state) {
+    const locked = state === "lock";
+    const playable = state === "play";
+    return (
+      '<button type="button" class="solo-card' +
+      (playable ? " solo-card-playable" : "") +
+      (locked ? " solo-card-locked" : "") +
       '" data-card="' +
       esc(c.id) +
       '"' +
-      style +
-      (playable ? "" : " disabled") +
+      (locked ? " disabled" : "") +
       ' aria-label="' +
-      esc(label) +
+      esc(E.label(c)) +
       '">' +
-      (c.wild ? esc(label) : "") +
+      cardSvg(c) +
       "</button>"
     );
   }
@@ -340,54 +1570,319 @@
     });
   }
 
+  function titleHtml() {
+    return (
+      '<h1 class="solo-title" aria-label="Solo"><span>S</span><span>o</span><span>l</span><span>o</span></h1>' +
+      '<div class="solo-title-suits" aria-hidden="true"><span class="solo-suit-s">♠</span><span class="solo-suit-h">♥</span><span class="solo-suit-c">♣</span><span class="solo-suit-d">♦</span></div>'
+    );
+  }
+
   function paintGate(error) {
+    view = null;
+    syncFill();
     const preset = normalizeCode(new URLSearchParams(location.search).get("table") || "").toUpperCase();
+    if (!gateCode) gateCode = preset || suggestCode();
+    const picking =
+      '<div class="solo-forms" id="solo-picks"><button type="button" class="solo-pick solo-pick-host" id="solo-pick-host">Host</button><button type="button" class="solo-pick solo-pick-join" id="solo-pick-join">Join</button></div>';
+    const hosting =
+      '<form class="solo-panel" id="solo-host"><div class="solo-panel-body"><h2>Host</h2><label for="solo-host-name">Your name</label><input id="solo-host-name" type="text" maxlength="18" required value="Cooper"><label for="solo-host-code">Table code</label><input id="solo-host-code" type="text" maxlength="16" required value="' +
+      esc(gateCode) +
+      '"><div class="solo-form-actions"><button class="solo-btn solo-btn-solid" type="submit">Open the table</button><button type="button" class="solo-btn" id="solo-gate-back">Back</button></div></div></form>';
+    const joining =
+      '<form class="solo-panel" id="solo-join"><div class="solo-panel-body"><h2>Join</h2><label for="solo-join-name">Your name</label><input id="solo-join-name" type="text" maxlength="18" required><label for="solo-join-code">Code</label><input id="solo-join-code" type="text" maxlength="16" required value="' +
+      esc(preset || gateCode) +
+      '"><div class="solo-form-actions"><button class="solo-btn solo-btn-solid" type="submit">Sit down</button><button type="button" class="solo-btn" id="solo-gate-back">Back</button></div></div></form>';
     root.innerHTML =
       '<div class="solo-gate">' +
-      '<p class="solo-kicker">Trick-taking · one loser</p>' +
-      '<p class="solo-lead">Host a table, share the code, and deal. Four play each hand. The last player under 26 loses.</p>' +
+      homeLink() +
+      '<div class="solo-screen-tools">' +
+      speakerButton() +
+      "</div>" +
+      '<div class="solo-gate-stage">' +
+      titleHtml() +
+      '<div class="solo-gate-card' +
+      (gatePick ? " is-form" : "") +
+      '">' +
       (error ? '<p class="solo-status">' + esc(error) + "</p>" : '<p class="solo-status"></p>') +
-      '<div class="solo-forms">' +
-      '<form class="solo-panel" id="solo-host">' +
-      "<h2>Host</h2>" +
-      '<label for="solo-host-name">Your name</label><input id="solo-host-name" type="text" maxlength="18" required value="Cooper">' +
-      '<label for="solo-host-code">Table code</label><input id="solo-host-code" type="text" maxlength="16" required value="' +
-      esc(suggestCode()) +
-      '">' +
-      '<button class="solo-btn solo-btn-solid" type="submit">Open the table</button></form>' +
-      '<form class="solo-panel" id="solo-join">' +
-      "<h2>Join</h2>" +
-      '<label for="solo-join-name">Your name</label><input id="solo-join-name" type="text" maxlength="18" required>' +
-      '<label for="solo-join-code">Code</label><input id="solo-join-code" type="text" maxlength="16" required value="' +
-      esc(preset) +
-      '">' +
-      '<button class="solo-btn solo-btn-solid" type="submit">Sit down</button></form></div>' +
-      '<details class="solo-rules"><summary>How a hand works</summary><p>Bid once, clockwise from the dealer\'s left. Higher bids replace lower ones. Frock and wedding call a partner and need 5 tricks. Solo and grando need 5 alone. Nolo and updibuck take none. The du bids take all eight. Win the first five in a row and you may go through for two more points.</p></details></div>';
-    root.querySelector("#solo-host").onsubmit = function (ev) {
-      ev.preventDefault();
-      const name = root.querySelector("#solo-host-name").value.trim();
-      const next = normalizeCode(root.querySelector("#solo-host-code").value);
-      if (!name || next.length < 3) return note("Use a name and a code of at least 3 letters.");
-      openTable(name, next, true);
+      (gatePick === "host" ? hosting : gatePick === "join" ? joining : picking) +
+      (wantFill ? "" : '<button type="button" class="solo-btn" id="solo-fill">Fill page</button>') +
+      "</div></div></div>";
+    const sound = root.querySelector("#solo-sound");
+    if (sound) sound.onclick = toggleSound;
+    const pickHost = root.querySelector("#solo-pick-host");
+    const pickJoin = root.querySelector("#solo-pick-join");
+    if (pickHost)
+      pickHost.onclick = function () {
+        chooseGate("host");
+      };
+    if (pickJoin)
+      pickJoin.onclick = function () {
+        chooseGate("join");
+      };
+    const back = root.querySelector("#solo-gate-back");
+    if (back)
+      back.onclick = function () {
+        retreatGate();
+      };
+    const hostForm = root.querySelector("#solo-host");
+    if (hostForm)
+      hostForm.onsubmit = function (ev) {
+        ev.preventDefault();
+        const name = root.querySelector("#solo-host-name").value.trim();
+        const next = normalizeCode(root.querySelector("#solo-host-code").value);
+        if (!name || next.length < 3) return note("Use a name and a code of at least 3 letters.");
+        openTable(name, next, true);
+      };
+    const joinForm = root.querySelector("#solo-join");
+    if (joinForm)
+      joinForm.onsubmit = function (ev) {
+        ev.preventDefault();
+        const name = root.querySelector("#solo-join-name").value.trim();
+        const next = normalizeCode(root.querySelector("#solo-join-code").value);
+        if (!name || next.length < 3) return note("Use a name and the table code.");
+        openTable(name, next, false);
+      };
+    const fill = root.querySelector("#solo-fill");
+    if (fill)
+      fill.onclick = function () {
+        wantFill = true;
+        paintGate();
+      };
+  }
+
+  function motionOk() {
+    return !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  function morphEase() {
+    return "cubic-bezier(.16, 1, .3, 1)";
+  }
+
+  function chooseGate(which) {
+    const btn = root.querySelector(which === "host" ? "#solo-pick-host" : "#solo-pick-join");
+    const other = root.querySelector(which === "host" ? "#solo-pick-join" : "#solo-pick-host");
+    if (!btn || !motionOk()) {
+      gatePick = which;
+      paintGate();
+      return;
+    }
+    const from = btn.getBoundingClientRect();
+    const tone = which === "join" ? "#ff4d8d" : "#ffe14a";
+    if (other) {
+      other.animate(
+        [
+          { opacity: 1, transform: "translateX(0) scale(1)" },
+          { opacity: 0, transform: (which === "host" ? "translateX(36px)" : "translateX(-36px)") + " scale(.94)" },
+        ],
+        { duration: 240, easing: morphEase(), fill: "forwards" }
+      );
+    }
+    setTimeout(function () {
+      gatePick = which;
+      paintGate();
+      const form = root.querySelector(".solo-panel");
+      if (form) morphOpen(form, from, tone);
+    }, 200);
+  }
+
+  function morphOpen(form, from, tone) {
+    form.style.visibility = "hidden";
+    const to = form.getBoundingClientRect();
+    form.style.visibility = "";
+    const dx = from.left - to.left;
+    const dy = from.top - to.top;
+    const sx = from.width / Math.max(1, to.width);
+    const sy = from.height / Math.max(1, to.height);
+    form.style.transformOrigin = "top left";
+    const slide = form.animate(
+      [
+        { transform: "translate(" + dx.toFixed(1) + "px," + dy.toFixed(1) + "px) scale(" + sx.toFixed(3) + "," + sy.toFixed(3) + ")", backgroundColor: tone },
+        { transform: "translate(0,0) scale(1,1)", backgroundColor: "#241454" },
+      ],
+      { duration: 520, easing: morphEase(), fill: "both" }
+    );
+    slide.onfinish = function () {
+      form.style.transformOrigin = "";
+      slide.cancel();
     };
-    root.querySelector("#solo-join").onsubmit = function (ev) {
-      ev.preventDefault();
-      const name = root.querySelector("#solo-join-name").value.trim();
-      const next = normalizeCode(root.querySelector("#solo-join-code").value);
-      if (!name || next.length < 3) return note("Use a name and the table code.");
-      openTable(name, next, false);
+    const body = form.querySelector(".solo-panel-body");
+    if (!body) return;
+    body.style.opacity = "0";
+    const fade = body.animate(
+      [
+        { opacity: 0, transform: "translateY(12px)" },
+        { opacity: 0, transform: "translateY(8px)", offset: 0.42 },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration: 520, easing: morphEase(), fill: "both" }
+    );
+    fade.onfinish = function () {
+      body.style.opacity = "";
+      fade.cancel();
     };
+  }
+
+  function retreatGate() {
+    const form = root.querySelector(".solo-panel");
+    const which = gatePick;
+    if (!form || !motionOk()) {
+      gatePick = null;
+      paintGate();
+      return;
+    }
+    const from = form.getBoundingClientRect();
+    const tone = which === "join" ? "#ff4d8d" : "#ffe14a";
+    const ink = which === "join" ? "#fff" : "#140c24";
+    gatePick = null;
+    paintGate();
+    const btn = root.querySelector(which === "join" ? "#solo-pick-join" : "#solo-pick-host");
+    const other = root.querySelector(which === "join" ? "#solo-pick-host" : "#solo-pick-join");
+    if (!btn) return;
+    btn.style.visibility = "hidden";
+    if (other) other.style.visibility = "hidden";
+    const to = btn.getBoundingClientRect();
+    btn.style.visibility = "";
+    if (other) other.style.visibility = "";
+    const dx = from.left - to.left;
+    const dy = from.top - to.top;
+    const sx = from.width / Math.max(1, to.width);
+    const sy = from.height / Math.max(1, to.height);
+    btn.style.transformOrigin = "top left";
+    const slide = btn.animate(
+      [
+        { transform: "translate(" + dx.toFixed(1) + "px," + dy.toFixed(1) + "px) scale(" + sx.toFixed(3) + "," + sy.toFixed(3) + ")", backgroundColor: "#241454", color: "transparent" },
+        { transform: "none", backgroundColor: tone, color: ink },
+      ],
+      { duration: 480, easing: morphEase(), fill: "both" }
+    );
+    slide.onfinish = function () {
+      btn.style.transformOrigin = "";
+      slide.cancel();
+    };
+    if (other) {
+      other.animate(
+        [
+          { opacity: 0, transform: "translateY(10px) scale(.96)" },
+          { opacity: 1, transform: "none" },
+        ],
+        { duration: 340, delay: 140, easing: morphEase(), fill: "backwards" }
+      );
+    }
+  }
+
+  function loadTableSettings() {
+    let raw = null;
+    try {
+      raw = JSON.parse(localStorage.getItem("solo-table-settings") || "null");
+    } catch (err) {
+      raw = null;
+    }
+    const limit = raw && Number(raw.nameLimit);
+    return {
+      faceUp: !!(raw && raw.faceUp),
+      randomDealer: !raw || !raw.dealerPicked || raw.randomDealer !== false,
+      showCode: !raw || raw.showCode !== false,
+      nameLimit: limit >= 4 && limit <= 24 ? Math.round(limit) : 15,
+    };
+  }
+
+  function saveTableSettings(settings) {
+    localStorage.setItem(
+      "solo-table-settings",
+      JSON.stringify({
+        faceUp: !!settings.faceUp,
+        randomDealer: settings.randomDealer !== false,
+        showCode: settings.showCode !== false,
+        nameLimit: nameCap(settings),
+        dealerPicked: true,
+      })
+    );
+  }
+
+  function savedLoser() {
+    try {
+      return JSON.parse(localStorage.getItem("solo-last-loser") || "null");
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function noteLoser() {
+    if (!match || match.phase !== "done" || match.loser == null || match.players.length < 3) return;
+    const p = match.players[match.loser];
+    if (!p) return;
+    localStorage.setItem("solo-last-loser", JSON.stringify({ pid: p.pid || "", name: p.name, count: match.players.length }));
+  }
+
+  function loserSeat(players) {
+    const loser = savedLoser();
+    if (!loser || loser.count < 3) return -1;
+    return players.findIndex(function (p) {
+      return (loser.pid && p.pid === loser.pid) || p.name === loser.name;
+    });
+  }
+
+  function applyDealerRule(players) {
+    const seat = loserSeat(players);
+    if (seat >= 0) {
+      match.dealer = seat;
+      match.settings.randomDealer = false;
+    } else match.settings.randomDealer = true;
+    saveTableSettings(match.settings);
+  }
+
+  function setDealer(index) {
+    if (!isHost || !match || match.phase !== "lobby") return;
+    if (!match.players[index]) return;
+    match.dealer = index;
+    if (!match.settings) match.settings = { faceUp: false, randomDealer: false, showCode: true };
+    match.settings.randomDealer = false;
+    saveTableSettings(match.settings);
+    broadcast();
+  }
+
+  function onChat(msg) {
+    if (!isHost || !match) return;
+    const text = String(msg.text || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 140);
+    if (!text) return;
+    const seat = match.players.findIndex(function (p) {
+      return p.pid === msg.from;
+    });
+    const name = seat >= 0 ? match.players[seat].name : myName || "Guest";
+    if (!match.chat) match.chat = [];
+    match.chat.push({ name: name, text: text, at: (match.log || []).length });
+    if (match.chat.length > 40) match.chat.shift();
+    broadcast();
+  }
+
+  function postChat(text) {
+    const clean = String(text || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 140);
+    if (!clean) return;
+    if (isHost) onChat({ from: pid, text: clean });
+    else send({ kind: "chat", text: clean });
   }
 
   function openTable(name, next, host) {
     myName = name.slice(0, 18);
     code = next;
     isHost = host;
+    leftClean = false;
+    watchSeat = -1;
+    wantFill = true;
     history.replaceState(null, "", location.pathname + "?table=" + code.toUpperCase());
     connectTransports();
+    pokeJazz();
     if (isHost) {
       match = E.createMatch([myName]);
       match.players[0].pid = pid;
+      match.settings = loadTableSettings();
+      applyDealerRule(match.players);
       broadcast();
     } else {
       view = { phase: "lobby", players: [], log: ["Asking for a seat…"] };
@@ -408,8 +1903,30 @@
 
   function paint() {
     if (!view) return paintGate();
+    syncFill();
     if (view.phase === "lobby") return paintLobby();
     paintTable();
+  }
+
+  function gearButton() {
+    return '<button type="button" class="solo-btn solo-gear" id="solo-gear" aria-label="Lobby settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M9.7 3.6h4.6l.4 1.8 1.4.6 1.4-1.2 3 3-1.2 1.4.6 1.4 1.8.4v4.6l-1.8.4-.6 1.4 1.2 1.4-3 3-1.4-1.2-1.4.6-.4 1.8H9.7l-.4-1.8-1.4-.6-1.4 1.2-3-3 1.2-1.4-.6-1.4-1.8-.4V9.6l1.8-.4.6-1.4-1.2-1.4 3-3 1.4 1.2 1.4-.6.4-1.8zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg></button>';
+  }
+
+  function gearPanel() {
+    const settings = (match && match.settings) || { faceUp: false, randomDealer: true, showCode: true };
+    return (
+      '<div class="solo-gear-panel" id="solo-gear-panel"' +
+      (lobbyGear ? "" : " hidden") +
+      '><label><input type="checkbox" id="set-face"' +
+      (settings.faceUp ? " checked" : "") +
+      '> Cards face up</label><label><input type="checkbox" id="set-dealer"' +
+      (settings.randomDealer ? " checked" : "") +
+      '> Random dealer</label><label><input type="checkbox" id="set-code"' +
+      (settings.showCode !== false ? " checked" : "") +
+      "> Show code to all players</label><label>Name length<input id=\"set-length\" type=\"number\" min=\"4\" max=\"24\" value=\"" +
+      nameCap(settings) +
+      '"></label></div>'
+    );
   }
 
   function paintLobby() {
@@ -418,48 +1935,424 @@
       return p.pid === pid;
     });
     root.innerHTML =
-      '<div class="solo-lobby"><div class="solo-bar"><div><p class="solo-kicker">Table</p><div class="solo-code">' +
-      esc(code.toUpperCase()) +
-      '</div><p class="solo-status">' +
-      esc(relayLabel()) +
-      '</p></div><div><button type="button" class="solo-btn" id="solo-copy">Copy invite</button>' +
-      '<button type="button" class="solo-btn" id="solo-sound">' +
-      (soundOn ? "Sound on" : "Sound off") +
-      '</button><button type="button" class="solo-btn" id="solo-leave">Leave</button></div></div>' +
+      '<div class="solo-lobby">' +
+      homeLink() +
+      '<div class="solo-screen-tools">' +
+      speakerButton() +
+      optionsBlock() +
+      (wantFill ? "" : '<button type="button" class="solo-btn" id="solo-fill">Fill page</button>') +
+      '<button type="button" class="solo-btn" id="solo-leave">Leave</button></div>' +
+      '<div class="solo-lobby-card">' +
+      (showLobbyCode() ? '<p class="solo-lobby-code">Table <b>' + esc(code.toUpperCase()) + "</b></p>" : "") +
+      (isHost ? gearButton() + gearPanel() : "") +
       '<ul class="solo-roster">' +
       players
         .map(function (p, i) {
-          return (
-            "<li><span>" + esc(p.name) + (p.bot ? " · practice" : "") + (i === mine ? " · you" : "") + "</span><span>seat " + (i + 1) + "</span></li>"
-          );
+          return rosterRow(p, i, mine);
         })
         .join("") +
       "</ul>" +
       (isHost
-        ? '<div class="solo-actions"><button type="button" class="solo-btn" id="solo-bots">Fill with practice players</button><button type="button" class="solo-btn solo-btn-solid" id="solo-start"' +
+        ? '<div class="solo-lobby-actions"><button type="button" class="solo-btn solo-plus" id="solo-add-bot" aria-label="Add a practice player"' +
+          (players.length >= 7 ? " disabled" : "") +
+          '>+</button><button type="button" class="solo-btn solo-btn-solid" id="solo-start"' +
           (players.length >= 4 ? "" : " disabled") +
           ">Deal the first hand</button></div>"
-        : '<p class="solo-note">Waiting for the host to deal. Need 4 to 6 at the table.</p>') +
-      "</div>";
+        : '<p class="solo-note">Waiting for the host.</p>') +
+      "</div></div>" +
+      leaveDialog();
     bindChrome();
-    const bots = root.querySelector("#solo-bots");
+    bindBotLevels();
+    bindGear();
+    bindDealerPicks();
+    const add = root.querySelector("#solo-add-bot");
     const start = root.querySelector("#solo-start");
-    if (bots) bots.onclick = fillBots;
+    if (add) add.onclick = addBot;
     if (start)
       start.onclick = function () {
-        const err = E.act(match, { seat: 0, type: "deal" });
+        let seat = match.players.findIndex(function (p) {
+          return p.pid === pid;
+        });
+        if (seat < 0) seat = 0;
+        const err = E.act(match, { seat: seat, type: "deal" });
         if (err) return note(err);
-        blip([392, 523, 659], 0.16);
+        playCue("other");
         broadcast();
       };
   }
 
-  function fillBots() {
-    let n = 0;
-    while (match.players.length < 4 && n < BOT_NAMES.length) {
-      match.players.push({ name: BOT_NAMES[n], points: 0, bot: true, pid: "bot-" + n, away: false });
-      n += 1;
+  function bindGear() {
+    const gear = root.querySelector("#solo-gear");
+    if (gear)
+      gear.onclick = function () {
+        lobbyGear = !lobbyGear;
+        const panel = root.querySelector("#solo-gear-panel");
+        if (panel) panel.hidden = !lobbyGear;
+      };
+    ["face", "dealer", "code", "length"].forEach(function (key) {
+      const input = root.querySelector("#set-" + key);
+      if (!input) return;
+      input.onchange = function () {
+        if (!match.settings) match.settings = { faceUp: false, randomDealer: true, showCode: true, nameLimit: 15 };
+        if (key === "face") match.settings.faceUp = input.checked;
+        if (key === "dealer") match.settings.randomDealer = input.checked;
+        if (key === "code") match.settings.showCode = input.checked;
+        if (key === "length") match.settings.nameLimit = nameCap({ nameLimit: input.value });
+        saveTableSettings(match.settings);
+        broadcast();
+      };
+    });
+  }
+
+  function levelId(level) {
+    if (level === "easy") return "easy";
+    if (level === "sigrist" || level === "sharp") return "sigrist";
+    return "fair";
+  }
+
+  function levelLabel(level) {
+    const id = levelId(level);
+    if (id === "easy") return "Easy";
+    if (id === "sigrist") return "Sigrist";
+    return "Fair";
+  }
+
+  function showLobbyCode() {
+    if (!code) return false;
+    if (isHost) return true;
+    if (view && view.settings && view.settings.showCode === false) return false;
+    return true;
+  }
+
+  function nameCap(settings) {
+    const raw = settings || (view && view.settings) || (match && match.settings) || {};
+    const n = Math.round(Number(raw.nameLimit));
+    if (!n || n < 4) return 15;
+    return Math.max(4, Math.min(24, n));
+  }
+
+  function displayName(name) {
+    const clean = String(name || "");
+    const cap = nameCap();
+    return clean.length > cap ? clean.slice(0, cap) : clean;
+  }
+
+  function hostSuffix(p) {
+    if (!p || !p.pid) return "";
+    const hostPid = (view && view.hostPid) || (isHost ? pid : "");
+    return hostPid && p.pid === hostPid ? " (host)" : "";
+  }
+
+  function dealerPip(seed, inline) {
+    const h = hashStr("dealer-spot:" + seed);
+    const edge = h % 4;
+    const along = (h >>> 4) % 72;
+    let left = along + "%";
+    let top = "-46px";
+    if (edge === 1) {
+      left = "calc(100% + 14px)";
+      top = along + "%";
+    } else if (edge === 2) {
+      left = along + "%";
+      top = "calc(100% + 14px)";
+    } else if (edge === 3) {
+      left = "-46px";
+      top = along + "%";
     }
+    return (
+      '<span class="solo-dealer-pip' +
+      (inline ? " is-inline" : "") +
+      '"' +
+      (inline ? "" : ' style="left:' + left + ";top:" + top + '"') +
+      ' title="Dealer">D</span>'
+    );
+  }
+
+  function rosterRow(p, i, mine) {
+    const chosen = isHost && view.dealer === i && !(view.settings && view.settings.randomDealer);
+    let level = "";
+    if (p.bot && isHost && view.phase === "lobby") {
+      level =
+        '<select data-bot="' +
+        i +
+        '">' +
+        ["easy", "fair", "sigrist"]
+          .map(function (id) {
+            return '<option value="' + id + '"' + (levelId(p.level) === id ? " selected" : "") + ">" + levelLabel(id) + "</option>";
+          })
+          .join("") +
+        "</select>";
+    } else if (p.bot) level = "<span>" + levelLabel(p.level) + "</span>";
+    const name =
+      "<span>" + esc(displayName(p.name)) + hostSuffix(p) + (chosen ? dealerPip("lobby:" + i, true) : "") + "</span>";
+    return (
+      "<li class=\"" +
+      (chosen ? "is-dealer" : "") +
+      "\"" +
+      (isHost ? ' data-dealer="' + i + '"' : "") +
+      ">" +
+      name +
+      level +
+      "</li>"
+    );
+  }
+
+  function bindDealerPicks() {
+    if (!isHost) return;
+    root.querySelectorAll("[data-dealer]").forEach(function (row) {
+      row.onclick = function (ev) {
+        if (ev.target && ev.target.closest && ev.target.closest("select")) return;
+        setDealer(Number(row.getAttribute("data-dealer")));
+      };
+    });
+  }
+
+  function bindBotLevels() {
+    root.querySelectorAll("[data-bot]").forEach(function (sel) {
+      sel.onchange = function () {
+        const i = Number(sel.getAttribute("data-bot"));
+        if (!match || !match.players[i]) return;
+        match.players[i].level = sel.value;
+        broadcast();
+      };
+    });
+  }
+
+  function pickBotName() {
+    const used = {};
+    match.players.forEach(function (p) {
+      used[String(p.name || "").toLowerCase()] = true;
+    });
+    const open = NAME_POOL.filter(function (name) {
+      return !used[name.toLowerCase()] && !used[(name + " bot").toLowerCase()];
+    });
+    const list = open.length ? open : NAME_POOL;
+    return list[Math.floor(Math.random() * list.length)] + " bot";
+  }
+
+  function pushBot() {
+    if (!match || match.players.length >= 7) return;
+    match.players.push({
+      name: pickBotName(),
+      points: 0,
+      bot: true,
+      level: "fair",
+      pid: "bot-" + Math.random().toString(36).slice(2),
+      away: false,
+    });
+  }
+
+  function fillBots() {
+    let guard = 0;
+    while (match.players.length < 4 && guard < 8) {
+      pushBot();
+      guard += 1;
+    }
+    broadcast();
+  }
+
+  function addBot() {
+    pushBot();
+    broadcast();
+  }
+
+  function botNameFrom(raw) {
+    const name = String(raw || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 18);
+    if (!name) return "";
+    return / bot$/i.test(name) ? name : name + " Bot";
+  }
+
+  function leaveDialog() {
+    if (!leaveOpen || !view) return "";
+    const players = view.players || [];
+    const humans = players.filter(function (p) {
+      return p.pid && p.pid !== pid && !p.bot;
+    });
+    const inHand = view.phase !== "lobby";
+    if (isHost) {
+      return (
+        '<div class="solo-dialog"><form id="solo-leave-form"><h2>Leave the table</h2>' +
+        (humans.length ? "" : "<p>Nobody else here can host, so leaving closes the table.</p>") +
+        '<label><input type="radio" name="solo-how" value="close" checked> Close the table</label>' +
+        '<label><input type="radio" name="solo-how" value="watch"> Let a bot play my seat</label>' +
+        humans
+          .map(function (p) {
+            return '<label><input type="radio" name="solo-how" value="' + esc(p.pid) + '"> Give the table to ' + esc(p.name) + "</label>";
+          })
+          .join("") +
+        '<label class="solo-bot-field">Replace my seat with a bot<input id="solo-bot-name" type="text" maxlength="18" placeholder="Horse"></label>' +
+        '<p class="solo-note">A name becomes “Name Bot”. During a hand, or if fewer than four would remain, the bot name is required.</p>' +
+        '<div class="solo-actions"><button class="solo-btn solo-btn-solid" type="submit">Leave</button><button type="button" class="solo-btn" id="solo-leave-cancel">Stay</button></div></form></div>'
+      );
+    }
+    return (
+      '<div class="solo-dialog"><form id="solo-leave-form"><h2>Leave the table</h2>' +
+      '<label><input type="radio" name="solo-how" value="away" checked> ' +
+      (inHand ? "Leave — a bot plays my cards" : "Leave my seat") +
+      "</label>" +
+      '<label><input type="radio" name="solo-how" value="bot"> Replace my seat with a bot</label>' +
+      '<label class="solo-bot-field">Bot name<input id="solo-bot-name" type="text" maxlength="18" placeholder="Horse"></label>' +
+      '<p class="solo-note">“Horse” sits down as “Horse Bot”.</p>' +
+      '<div class="solo-actions"><button class="solo-btn solo-btn-solid" type="submit">Leave</button><button type="button" class="solo-btn" id="solo-leave-cancel">Stay</button></div></form></div>'
+    );
+  }
+
+  function onReplace(msg) {
+    if (!isHost || !match) return;
+    const seat = match.players.findIndex(function (p) {
+      return p.pid === msg.from;
+    });
+    if (seat < 0) return;
+    match.players[seat].name = botNameFrom(msg.name) || "Player Bot";
+    match.players[seat].bot = true;
+    match.players[seat].level = "fair";
+    match.players[seat].away = false;
+    match.players[seat].pid = "bot-" + Math.random().toString(36).slice(2);
+    broadcast();
+  }
+
+  function onCrown(msg) {
+    if (!msg || !msg.match) return;
+    match = msg.match;
+    isHost = true;
+    clearInterval(helloTimer);
+    broadcast();
+  }
+
+  function onClose(msg) {
+    if (leftClean) return;
+    leftClean = true;
+    clearTimeout(botTimer);
+    clearInterval(helloTimer);
+    if (bc) bc.close();
+    if (mqttClient) mqttClient.end(true);
+    bc = null;
+    mqttClient = null;
+    match = null;
+    view = null;
+    isHost = false;
+    mySeat = -1;
+    paintGate((msg && msg.reason) || "The host closed the table.");
+    pokeJazz();
+  }
+
+  function closeTable(reason) {
+    const why = reason || "The host closed the table.";
+    send({ kind: "close", reason: why });
+    leaveTable({ silent: true, message: why });
+  }
+
+  function leaveTable(opts) {
+    opts = opts || {};
+    leftClean = true;
+    leaveOpen = false;
+    gatePick = null;
+    watchSeat = -1;
+    if (!opts.silent) {
+      if (isHost) send({ kind: "close", reason: "The host left." });
+      else send({ kind: "bye" });
+    }
+    clearTimeout(botTimer);
+    clearInterval(helloTimer);
+    if (bc) bc.close();
+    if (mqttClient) mqttClient.end(true);
+    bc = null;
+    mqttClient = null;
+    match = null;
+    view = null;
+    isHost = false;
+    mySeat = -1;
+    heardLog = [];
+    sweepFor = null;
+    paintGate(opts.message || "");
+    pokeJazz();
+  }
+
+  function sitOut(named) {
+    if (!isHost || !match) return;
+    const me = match.players.findIndex(function (p) {
+      return p.pid === pid;
+    });
+    if (me < 0) return note("You're already watching.");
+    watchSeat = me;
+    match.players[me].name = named || pickBotName();
+    match.players[me].bot = true;
+    match.players[me].level = match.players[me].level || "fair";
+    match.players[me].away = false;
+    match.players[me].pid = "bot-" + Math.random().toString(36).slice(2);
+    match.autopilot = true;
+    if (!match.settings) match.settings = { faceUp: false, randomDealer: true, showCode: true };
+    match.settings.faceUp = true;
+    leaveOpen = false;
+    mySeat = -1;
+    broadcast();
+  }
+
+  function confirmLeave(form) {
+    const picked = form.querySelector("input[name=solo-how]:checked");
+    const how = picked ? picked.value : "close";
+    const named = botNameFrom((form.querySelector("#solo-bot-name") || {}).value);
+    if (!isHost) {
+      if (how === "bot") {
+        if (!named) return note("Name the bot taking your seat.");
+        send({ kind: "replace", name: named });
+        leaveTable({ silent: true, message: named + " has your seat." });
+      } else leaveTable();
+      return;
+    }
+    if (how === "watch") return sitOut(named);
+    if (how === "close") return closeTable("The host closed the table.");
+    const next = match.players.find(function (p) {
+      return p.pid === how;
+    });
+    if (!next) return note("Pick someone to host.");
+    const me = match.players.findIndex(function (p) {
+      return p.pid === pid;
+    });
+    const remaining = match.players.length - 1;
+    if ((match.phase !== "lobby" || remaining < 4) && !named) return note("Name the bot taking your seat.");
+    if (named) {
+      match.players[me].name = named;
+      match.players[me].bot = true;
+      match.players[me].level = "fair";
+      match.players[me].away = false;
+      match.players[me].pid = "bot-" + Math.random().toString(36).slice(2);
+    } else {
+      if (me < match.dealer) match.dealer -= 1;
+      else if (me === match.dealer) match.dealer = match.dealer % Math.max(1, match.players.length - 1);
+      match.players.splice(me, 1);
+    }
+    send({ kind: "crown", to: how, match: match });
+    leaveTable({ silent: true, message: "You handed the table to " + next.name + "." });
+  }
+
+  function newGame() {
+    if (!isHost || !match) return;
+    const kept = match.players.map(function (p) {
+      return { name: p.name, bot: !!p.bot, level: p.level || (p.bot ? "fair" : null), pid: p.pid, away: p.bot ? false : !!p.away };
+    });
+    const dealer = match.dealer || 0;
+    match = E.createMatch(
+      kept.map(function (p) {
+        return p.name;
+      })
+    );
+    kept.forEach(function (p, i) {
+      match.players[i].bot = p.bot;
+      match.players[i].level = p.level;
+      match.players[i].pid = p.pid;
+      match.players[i].away = p.away;
+    });
+    match.dealer = dealer % kept.length;
+    match.settings = (view && view.settings) || { faceUp: false, randomDealer: true, showCode: true };
+    match.autopilot = !!(view && view.autopilot);
+    if (match.autopilot) match.settings.faceUp = true;
+    applyDealerRule(match.players);
+    match.log = ["Scores cleared."];
+    heardLog = [];
     broadcast();
   }
 
@@ -467,149 +2360,431 @@
     const copy = root.querySelector("#solo-copy");
     const sound = root.querySelector("#solo-sound");
     const leave = root.querySelector("#solo-leave");
-    if (copy) {
+    const options = root.querySelector("#solo-options");
+    const speed = root.querySelector("#solo-speed");
+    const jazzInput = root.querySelector("#solo-jazz");
+    const nonnyInput = root.querySelector("#solo-nonny");
+    const assistInput = root.querySelector("#solo-assist");
+    const nameLimitInput = root.querySelector("#solo-name-limit");
+    const fill = root.querySelector("#solo-fill");
+    if (copy)
       copy.onclick = function () {
         const link = location.origin + location.pathname + "?table=" + code.toUpperCase();
-        const text = "Solo table " + code.toUpperCase() + " — " + link;
-        if (navigator.clipboard) navigator.clipboard.writeText(text);
+        if (navigator.clipboard) navigator.clipboard.writeText("Solo table " + code.toUpperCase() + " — " + link);
         note("Invite copied.");
       };
-    }
-    if (sound) {
-      sound.onclick = function () {
-        soundOn = !soundOn;
-        localStorage.setItem("solo-sound", soundOn ? "on" : "off");
+    if (sound) sound.onclick = toggleSound;
+    if (options)
+      options.onclick = function () {
+        optionsOpen = !optionsOpen;
+        const panel = root.querySelector("#solo-options-panel");
+        if (panel) panel.hidden = !optionsOpen;
+      };
+    if (speed)
+      speed.onchange = function () {
+        botSpeed = speed.value;
+        localStorage.setItem("solo-bot-speed", botSpeed);
+      };
+    if (jazzInput)
+      jazzInput.oninput = function () {
+        jazzVolume = Number(jazzInput.value);
+        localStorage.setItem("solo-jazz", String(jazzVolume));
+        if (soundOn) pokeJazz();
+        else applyJazzGain();
+      };
+    if (nonnyInput)
+      nonnyInput.onchange = function () {
+        nonny = nonnyInput.checked;
+        localStorage.setItem("solo-nonny", nonny ? "on" : "off");
+        syncFill();
         paint();
       };
-    }
-    if (leave) {
-      leave.onclick = function () {
-        send({ kind: "bye" });
-        clearTimeout(botTimer);
-        clearInterval(helloTimer);
-        if (bc) bc.close();
-        if (mqttClient) mqttClient.end(true);
-        bc = null;
-        mqttClient = null;
-        match = null;
-        view = null;
-        isHost = false;
-        mySeat = -1;
-        paintGate();
+    if (assistInput)
+      assistInput.onchange = function () {
+        assist = assistInput.checked;
+        localStorage.setItem("solo-assist", assist ? "on" : "off");
+        paint();
       };
-    }
+    if (nameLimitInput)
+      nameLimitInput.onchange = function () {
+        if (!match || !isHost) return;
+        if (!match.settings) match.settings = { faceUp: false, randomDealer: true, showCode: true, nameLimit: 15 };
+        match.settings.nameLimit = nameCap({ nameLimit: nameLimitInput.value });
+        saveTableSettings(match.settings);
+        broadcast();
+      };
+    if (fill)
+      fill.onclick = function () {
+        wantFill = true;
+        paint();
+      };
+    if (leave)
+      leave.onclick = function () {
+        leaveOpen = true;
+        paint();
+      };
+    const form = root.querySelector("#solo-leave-form");
+    const cancel = root.querySelector("#solo-leave-cancel");
+    if (cancel)
+      cancel.onclick = function () {
+        leaveOpen = false;
+        paint();
+      };
+    if (form)
+      form.onsubmit = function (ev) {
+        ev.preventDefault();
+        confirmLeave(form);
+      };
   }
 
   function posClass(seat) {
     const active = view.active || [];
     if (active.indexOf(seat) === -1) return "";
-    const pivot = active.indexOf(mySeat) >= 0 ? mySeat : active[0];
+    const pivot = active.indexOf(mySeat) >= 0 ? mySeat : active.indexOf(watchSeat) >= 0 ? watchSeat : active[0];
     const rot = active.indexOf(pivot);
     const k = (active.indexOf(seat) - rot + 4) % 4;
-    return ["solo-seat-south", "solo-seat-west", "solo-seat-north", "solo-seat-east"][k];
+    return ["south", "west", "north", "east"][k];
+  }
+
+  function contractText() {
+    if (!view.contract || !E.BID_INFO[view.contract]) return "";
+    const info = E.BID_INFO[view.contract];
+    const bidder = view.players[view.bidder];
+    const bits = [];
+    if (bidder) bits.push(bidder.name);
+    bits.push(info.label);
+    if (view.trump) bits.push(SUIT_MARK[view.trump] + " " + E.SUIT_NAME[view.trump]);
+    if (view.partnerCall) {
+      const call = view.partnerCall;
+      let line = (call.unknown ? "Unknown " : "") + E.RANK_NAME[call.rank] + " of " + E.SUIT_NAME[call.suit];
+      if (view.partnerSeat != null && view.players[view.partnerSeat]) line += ", with " + view.players[view.partnerSeat].name;
+      bits.push(line);
+    }
+    return bits.join(" · ");
+  }
+
+  function formatPoints(n) {
+    const v = Math.round(Number(n) * 100) / 100;
+    if (!isFinite(v)) return "0";
+    if (Math.abs(v - Math.round(v)) < 0.001) return String(Math.round(v));
+    return v.toFixed(2).replace(/0$/, "");
+  }
+
+  function shownPoints(i, p) {
+    const scoring = view.last && (view.phase === "scored" || view.phase === "done") && (view.last.scored || []).indexOf(i) !== -1;
+    if (scoring && !tallyLanded && heldPoints && heldPoints[i] != null) return heldPoints[i];
+    return p.points;
+  }
+
+  function scoreRow(seat) {
+    const rows = root.querySelectorAll('.solo-score[data-seat="' + seat + '"]');
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].getClientRects().length) return rows[i];
+    }
+    return rows[0] || null;
+  }
+
+  function scoreLine() {
+    return (view.players || [])
+      .map(function (p, i) {
+        return (
+          '<span class="solo-score' +
+          (view.turn === i ? " solo-live" : "") +
+          (p.out ? " solo-out" : "") +
+          '" data-seat="' +
+          i +
+          '"><b>' +
+          esc(displayName(p.name)) +
+          ':</b> <span class="solo-score-num">' +
+          formatPoints(shownPoints(i, p)) +
+          "</span></span>"
+        );
+      })
+      .join("");
+  }
+
+  function rememberLog() {
+    const el = root.querySelector(".solo-log");
+    if (!el) return;
+    logPinned = el.scrollHeight - el.scrollTop - el.clientHeight < 16;
+    logScroll = el.scrollTop;
+  }
+
+  function historyHtml() {
+    const log = view.log || [];
+    const chat = (view.chat || []).slice();
+    const out = [];
+    let c = 0;
+    for (let i = 0; i <= log.length; i++) {
+      while (c < chat.length && (chat[c].at || 0) === i) {
+        out.push('<li class="solo-chatline"><b>' + esc(chat[c].name) + ":</b> " + esc(chat[c].text) + "</li>");
+        c += 1;
+      }
+      if (i < log.length) out.push('<li class="solo-event">' + esc(log[i]) + "</li>");
+    }
+    while (c < chat.length) {
+      out.push('<li class="solo-chatline"><b>' + esc(chat[c].name) + ":</b> " + esc(chat[c].text) + "</li>");
+      c += 1;
+    }
+    return out.join("");
+  }
+
+  function bindChat() {
+    const form = root.querySelector("#solo-chat-form");
+    if (!form) return;
+    form.onsubmit = function (ev) {
+      ev.preventDefault();
+      const input = form.querySelector("input");
+      if (!input) return;
+      postChat(input.value);
+      input.value = "";
+    };
+    const toggle = root.querySelector("#solo-history-toggle");
+    if (toggle)
+      toggle.onclick = function () {
+        historyOpen = !historyOpen;
+        localStorage.setItem("solo-history", historyOpen ? "on" : "off");
+        paint();
+      };
+    const chatBtn = root.querySelector("#solo-chat-open");
+    if (chatBtn)
+      chatBtn.onclick = function () {
+        chatOpen = !chatOpen;
+        paint();
+      };
+  }
+
+  function bindLog() {
+    const el = root.querySelector(".solo-log");
+    if (!el) return;
+    if (logPinned) el.scrollTop = el.scrollHeight;
+    else el.scrollTop = logScroll;
+    const mark = function () {
+      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 16;
+      el.classList.toggle("is-scrolled", !atBottom);
+      logPinned = atBottom;
+      logScroll = el.scrollTop;
+    };
+    mark();
+    el.onscroll = mark;
+  }
+
+  function sitterTag(p, seat) {
+    const side = nonny && view.bidder != null && (seat === view.bidder || seat === view.partnerSeat) ? " solo-side-us" : "";
+    return (
+      '<div class="solo-sitter"><div class="solo-who">' +
+      sayHtml(seat) +
+      '<div class="solo-seat-name' +
+      (view.turn === seat ? " solo-live" : "") +
+      side +
+      (p.out ? " solo-out" : "") +
+      '">' +
+      esc(displayName(p.name)) +
+      hostSuffix(p) +
+      (view.dealer === seat ? dealerPip((view.deal || 0) + ":" + seat, true) : "") +
+      "</div></div></div>"
+    );
+  }
+
+  function sittersHtml() {
+    const players = view.players || [];
+    const n = players.length;
+    if (n <= 4) return "";
+    const playing = {};
+    (view.active || []).forEach(function (seat) {
+      playing[seat] = true;
+    });
+    const order = [];
+    const start = view.dealer != null ? view.dealer : 0;
+    for (let i = 0; i < n; i++) {
+      const seat = (start + i) % n;
+      if (players[seat] && !playing[seat]) order.push(seat);
+    }
+    if (!order.length) return "";
+    const first = (view.active || [])[0];
+    const where = first == null ? "south" : posClass(first) || "south";
+    return (
+      '<div class="solo-sitters solo-sitters-' +
+      where +
+      '">' +
+      order
+        .map(function (seat) {
+          return sitterTag(players[seat], seat);
+        })
+        .join("") +
+      "</div>"
+    );
+  }
+
+  function cardPlayState(c, legal) {
+    const choosing = view.phase === "play" && view.turn === mySeat;
+    const heldBack = ((view.locks || {})[mySeat] || {}).cards || [];
+    if (pendingCall && pendingCall.unknown) return c.wild ? "lock" : "play";
+    if (choosing && heldBack.indexOf(c.id) !== -1) return "lock";
+    if (choosing && assist) return legal.indexOf(c.id) === -1 ? "lock" : "play";
+    if (choosing) return "play";
+    return "open";
+  }
+
+  function suitPiles(hand, mine, legal) {
+    const groups = { c: [], s: [], h: [], d: [] };
+    (hand || []).forEach(function (c) {
+      if (c && groups[c.suit]) groups[c.suit].push(c);
+    });
+    const value = { "6": 6, "7": 7, "8": 8, "9": 9, t: 10, j: 11, q: 12, k: 13, a: 14 };
+    const columns = ["c", "s", "h", "d"]
+      .filter(function (s) {
+        return groups[s].length;
+      })
+      .map(function (s) {
+        const cards = groups[s].slice().sort(function (a, b) {
+          return (value[b.rank] || 0) - (value[a.rank] || 0);
+        });
+        return (
+          '<div class="solo-pile">' +
+          cards
+            .map(function (c) {
+              if (!mine) return '<div class="solo-pile-card">' + cardSvg(c) + "</div>";
+              return cardButton(c, cardPlayState(c, legal)).replace('class="solo-card', 'class="solo-card solo-pile-card');
+            })
+            .join("") +
+          "</div>"
+        );
+      })
+      .join("");
+    return '<div class="solo-piles">' + columns + "</div>";
   }
 
   function paintTable() {
+    rememberLog();
+    if (view.phase === "scored" || view.phase === "done") {
+      if (!heldPoints && prevPoints && prevPoints.length === (view.players || []).length) heldPoints = prevPoints.slice();
+    } else {
+      heldPoints = null;
+      tallyLanded = false;
+      tallyFor = null;
+    }
+    if (!(view.phase === "scored" || view.phase === "done") || !tallyFor) {
+      document.querySelectorAll(".solo-flypoint").forEach(function (el) {
+        el.remove();
+      });
+    }
     const players = view.players || [];
     const active = view.active || [];
     const legal = isHost && match && match.turn === mySeat ? playsFor(mySeat) : guestLegal();
     const hand = sorted(view.reveal && view.hands && view.hands[mySeat] ? view.hands[mySeat] : myHand || []);
+    const updi = view.contract === "updibuck" && !!(view.reveal || view.faceUp);
     const seats = active
       .map(function (seat) {
         const p = players[seat];
         if (!p) return "";
+        const where = posClass(seat);
+        const showFaces =
+          view.hands &&
+          view.hands[seat] &&
+          (view.reveal || view.faceUp) &&
+          (seat !== mySeat || mySeat < 0 || view.phase === "scored" || view.phase === "misdeal" || view.phase === "done");
         const backs =
-          view.reveal && view.hands && view.hands[seat] && seat !== mySeat
-            ? miniCards(view.hands[seat])
-            : seat === mySeat
-              ? ""
-              : backsHtml(view.counts ? view.counts[seat] : 0);
+          updi && view.hands && view.hands[seat] && seat !== mySeat
+            ? suitPiles(view.hands[seat], false)
+            : showFaces
+              ? miniCards(view.hands[seat], p.pid || String(seat))
+              : seat === mySeat
+                ? ""
+                : backsHtml(view.counts ? view.counts[seat] : 0, p.pid || String(seat));
+        const paired = view.partnerSeat != null && (seat === view.bidder || seat === view.partnerSeat);
+        const side =
+          nonny && view.bidder != null && (seat === view.bidder || seat === view.partnerSeat)
+            ? " solo-side-us" + (paired ? " solo-has-partner" : "")
+            : nonny && view.bidder != null && (view.active || []).indexOf(seat) !== -1
+              ? " solo-side-them"
+              : "";
         return (
-          '<div class="solo-seat ' +
-          posClass(seat) +
-          '"><div class="solo-seat-name">' +
-          esc(p.name) +
-          (view.dealer === seat ? " · dealer" : "") +
+          '<div class="solo-seat solo-seat-' +
+          where +
+          (showFaces ? " is-open" : "") +
+          (updi && seat !== mySeat ? " is-updibuck" : "") +
+          '"><div class="solo-who">' +
+          tauntHtml(seat) +
+          sayHtml(seat) +
+          '<div class="solo-seat-name' +
+          (view.turn === seat ? " solo-live" : "") +
+          side +
+          '">' +
+          esc(displayName(p.name)) +
+          hostSuffix(p) +
+          (view.dealer === seat ? dealerPip((view.deal || 0) + ":" + seat, false) : "") +
+          "</div>" +
+          stacksHtml((view.tricks && view.tricks[seat]) || 0) +
           "</div>" +
           backs +
-          "<small>" +
-          ((view.tricks && view.tricks[seat]) || 0) +
-          " tricks</small></div>"
+          "</div>"
         );
       })
       .join("");
-    const trick = (view.trick || [])
-      .map(function (play, i) {
-        const c = play.card;
-        const file = E.fileName(c);
-        const tilt = [-6, 3, -2, 5][i];
-        const img = file
-          ? '<div class="solo-trick-card" style="--tilt:' + tilt + "deg;background-image:url('" + cardBase + file + "')\"></div>"
-          : '<div class="solo-trick-card solo-card-wild" style="--tilt:' + tilt + 'deg">' + esc(E.label(c)) + "</div>";
-        return "<figure>" + img + "<figcaption>" + esc(players[play.seat] ? players[play.seat].name : "") + "</figcaption></figure>";
+    const played = (view.trick || [])
+      .map(function (play) {
+        return '<div class="solo-play solo-play-' + posClass(play.seat) + '">' + cardSvg(play.card) + "</div>";
       })
       .join("");
     root.innerHTML =
-      '<div class="solo-table"><div class="solo-bar"><div><p class="solo-kicker">Table ' +
-      esc(code.toUpperCase()) +
-      '</p><p class="solo-status"></p></div><div><button type="button" class="solo-btn" id="solo-sound">' +
-      (soundOn ? "Sound on" : "Sound off") +
-      '</button><button type="button" class="solo-btn" id="solo-leave">Leave</button></div></div>' +
-      '<div class="solo-rail">' +
-      players
-        .map(function (p, i) {
-          const pop = prevPoints[i] != null && prevPoints[i] !== p.points ? " solo-score-pop" : "";
-          const turn = view.turn === i ? " solo-turn" : "";
-          const sitting = active.indexOf(i) === -1 && view.phase !== "done";
-          return (
-            '<div class="solo-score' +
-            pop +
-            turn +
-            '"><strong>' +
-            esc(p.name) +
-            (p.out ? " · out" : "") +
-            "</strong><b>" +
-            p.points +
-            "</b><small>" +
-            (sitting ? "sitting this hand" : view.bidder === i ? "declarer" : view.partnerSeat === i ? "partner" : "of 26") +
-            '</small><div class="solo-meter"><span style="width:' +
-            Math.min(100, (p.points / 26) * 100) +
-            '%"></span></div></div>'
-          );
-        })
-        .join("") +
-      '</div><div class="solo-felt">' +
+      '<div class="solo-table' +
+      (historyOpen ? "" : " is-history-closed") +
+      (chatOpen ? " is-chat-open" : "") +
+      '"><div class="solo-screen-tools">' +
+      speakerButton() +
+      optionsBlock() +
+      '<button type="button" class="solo-btn solo-chat-open" id="solo-chat-open">Chat</button>' +
+      (wantFill ? "" : '<button type="button" class="solo-btn" id="solo-fill">Fill page</button>') +
+      '<button type="button" class="solo-btn" id="solo-leave">Leave</button></div>' +
+      '<aside class="solo-scoreboard">' +
+      bidBoardHtml() +
+      '<p class="solo-scores">' +
+      scoreLine() +
+      '</p><p class="solo-status"></p></aside><div class="solo-felt">' +
+      '<p class="solo-scores solo-felt-scores">' +
+      scoreLine() +
+      "</p>" +
       seats +
-      '<div class="solo-trick">' +
-      (trick || "") +
-      "</div>" +
+      sittersHtml() +
+      played +
+      rebukeHtml() +
+      centerHtml() +
       banner() +
-      '</div><div class="solo-dock"><div class="solo-hand">' +
-      hand
-        .map(function (c) {
-          const playable = !!pendingCall
-            ? !c.wild && pendingCall.unknown
-            : legal.indexOf(c.id) !== -1 && view.phase === "play" && view.turn === mySeat;
-          return cardButton(c, playable || (!!pendingCall && pendingCall.unknown));
-        })
-        .join("") +
       "</div>" +
-      '<div class="solo-actions">' +
-      actionsHtml() +
+      leaveDialog() +
+      '<div class="solo-bottom"><div class="solo-playfield"><div class="solo-hand' +
+      (updi && mySeat >= 0 ? " is-piles" : "") +
+      '">' +
+      (updi && mySeat >= 0
+        ? suitPiles(hand, true, legal)
+        : hand
+            .map(function (c, i) {
+              return fanSlot(i, hand.length, cardButton(c, cardPlayState(c, legal)), handKey(pid || "me"));
+            })
+            .join("")) +
       "</div>" +
-      (view.contract === "updibuck" ? '<p class="solo-note">Updibuck — hands are face up, and nobody talks.</p>' : "") +
-      '<ul class="solo-log">' +
-      (view.log || [])
-        .slice(-5)
-        .map(function (line) {
-          return "<li>" + esc(line) + "</li>";
-        })
-        .join("") +
-      "</ul></div></div>";
+      playHint() +
+      (assist && view.contract === "updibuck" ? '<p class="solo-note solo-hint">Updibuck. Hands are face up. Nobody talks.</p>' : "") +
+      '</div></div><aside class="solo-rail' +
+      (historyOpen ? "" : " is-collapsed") +
+      '"><button type="button" class="solo-rail-toggle" id="solo-history-toggle" aria-expanded="' +
+      (historyOpen ? "true" : "false") +
+      '">History</button><ol class="solo-log">' +
+      historyHtml() +
+      '</ol><form class="solo-chat" id="solo-chat-form"><input type="text" maxlength="140" placeholder="Chat" autocomplete="off" aria-label="Chat"></form></aside></div>';
     prevPoints = players.map(function (p) {
       return p.points;
     });
     bindChrome();
+    bindLog();
+    bindChat();
+    bindTable();
+    armSweep();
+    armTally();
+  }
+
+  function bindTable() {
     root.querySelectorAll(".solo-card").forEach(function (btn) {
       btn.onclick = function () {
         const id = btn.getAttribute("data-card");
@@ -623,7 +2798,9 @@
     });
     root.querySelectorAll("[data-bid]").forEach(function (btn) {
       btn.onclick = function () {
-        submit({ seat: mySeat, type: "bid", bid: btn.getAttribute("data-bid") });
+        const id = btn.getAttribute("data-bid");
+        playCue(id);
+        submit({ seat: mySeat, type: "bid", bid: id });
       };
     });
     root.querySelectorAll("[data-suit]").forEach(function (btn) {
@@ -678,31 +2855,105 @@
       again.onclick = function () {
         submit({ seat: mySeat, type: "deal" });
       };
+    const fresh = root.querySelector("#solo-new");
+    const end = root.querySelector("#solo-end");
+    if (fresh) fresh.onclick = newGame;
+    if (end)
+      end.onclick = function () {
+        closeTable("The host ended the lobby.");
+      };
   }
 
-  function miniCards(hand) {
+  function handKey(pid) {
+    return String(pid || "seat") + "#" + ((view && view.deal) || 0);
+  }
+
+  function fanBack(i, total, inner, key) {
+    const pose = fanPose(key, i, total);
     return (
-      '<div class="solo-backs">' +
-      hand
-        .map(function (c) {
-          const file = E.fileName(c);
-          if (!file) return '<div class="solo-back"></div>';
-          return '<div class="solo-back" style="background-image:url(\'' + cardBase + file + "');background-size:cover\"></div>";
-        })
-        .join("") +
+      '<div class="solo-back" style="--fan-lap:' +
+      pose.lap +
+      ";--fan-origin:" +
+      pose.origin +
+      ";transform:translateY(" +
+      pose.y.toFixed(1) +
+      "px) rotate(" +
+      pose.rot.toFixed(1) +
+      "deg);z-index:" +
+      (i + 1) +
+      '">' +
+      inner +
       "</div>"
     );
   }
 
-  function backsHtml(n) {
-    let html = '<div class="solo-backs">';
-    for (let i = 0; i < Math.min(n || 0, 8); i++) html += '<div class="solo-back"></div>';
-    return html + "</div>";
+  function backsShell(inner) {
+    return '<div class="solo-backs"><div class="solo-backs-fan">' + inner + "</div></div>";
+  }
+
+  function miniCards(hand, key) {
+    return backsShell(
+      hand
+        .map(function (c, i) {
+          return fanBack(i, hand.length, cardSvg(c), handKey(key));
+        })
+        .join("")
+    );
+  }
+
+  function backsHtml(n, key) {
+    const total = Math.min(n || 0, 8);
+    let html = "";
+    const id = handKey(key);
+    for (let i = 0; i < total; i++) html += fanBack(i, total, backSvg(), id);
+    return backsShell(html);
+  }
+
+  function armSweep() {
+    if (!view || view.phase !== "collect") {
+      sweepFor = null;
+      return;
+    }
+    const mark =
+      String(view.tricksPlayed || 0) +
+      ":" +
+      (view.trick || [])
+        .map(function (p) {
+          return p.card && p.card.id;
+        })
+        .join(",");
+    if (sweepFor === mark) return;
+    sweepFor = mark;
+    const pause = view.collectPause != null ? view.collectPause : 420;
+    const sweep = view.collectSweep != null ? view.collectSweep : 980;
+    const token = ++sweepId;
+    const dest = posClass(view.trickWinner) || "south";
+    const won = view.trickWinner === mySeat;
+    setTimeout(function () {
+      if (token !== sweepId || !view || view.phase !== "collect") return;
+      root.querySelectorAll(".solo-play").forEach(function (el) {
+        el.style.setProperty("--sweep", sweep + "ms");
+        el.classList.add("is-sweeping", "sweep-" + dest);
+      });
+      setTimeout(
+        function () {
+          if (token !== sweepId) return;
+          playCue(won ? "trick" : "shuffle");
+        },
+        Math.max(120, sweep - 30)
+      );
+    }, pause);
   }
 
   function playsFor(seat) {
     if (!match || view.phase !== "play") return [];
     return E.legalPlays(match, seat);
+  }
+
+  function holdsCall(c, call) {
+    if (!call) return false;
+    if (call.unknown) return !!(c.wild && c.wild.suit === call.suit);
+    return !c.wild && c.rank === call.rank && c.suit === call.suit;
   }
 
   function guestLegal() {
@@ -717,10 +2968,9 @@
       return E.effectiveSuit(c, view.trump) === lead;
     });
     const pool = followers.length ? followers : hand;
-    const call = view.partnerCall;
-    if (call && followers.length) {
-      const called = followers.filter(function (c) {
-        return !c.wild && c.rank === call.rank && c.suit === call.suit;
+    if (view.partnerCall && !view.partnerPlayed && followers.length) {
+      const called = pool.filter(function (c) {
+        return holdsCall(c, view.partnerCall);
       });
       if (called.length)
         return called.map(function (c) {
@@ -733,37 +2983,136 @@
   }
 
   function banner() {
-    if (view.phase === "done") {
-      const loser = view.players[view.loser];
-      return '<div class="solo-banner"><strong>' + esc(loser ? loser.name : "Someone") + " loses.</strong><p>Everyone else reached 26.</p></div>";
-    }
     if (view.phase === "misdeal") return '<div class="solo-banner"><strong>Misdeal.</strong><p>Have a look, then deal again.</p></div>';
-    if (view.phase === "scored" && view.last) {
+    if ((view.phase === "scored" || view.phase === "done") && view.last && E.BID_INFO[view.last.contract]) {
+      const info = E.BID_INFO[view.last.contract];
+      const bidderSeat = view.last.bidder != null ? view.last.bidder : view.bidder;
+      const bidder = view.players[bidderSeat];
+      let ending = "";
+      if (view.phase === "done") {
+        const loser = view.players[view.loser];
+        ending =
+          '<div class="solo-tally-end"><p><strong>' +
+          esc(loser ? loser.name : "Someone") +
+          " loses.</strong></p>" +
+          (isHost
+            ? '<div class="solo-actions"><button type="button" class="solo-btn solo-btn-solid" id="solo-new">New game</button><button type="button" class="solo-btn" id="solo-end">End the lobby</button></div>'
+            : "<p>Waiting for the host.</p>") +
+          "</div>";
+      }
       return (
-        '<div class="solo-banner"><strong>' +
-        (view.last.success ? "Made." : "Set.") +
-        "</strong><p>" +
-        esc(E.BID_INFO[view.last.contract].label) +
-        " for " +
+        '<div class="solo-tally" id="solo-tally"><p class="solo-tally-who"><b>' +
+        esc(info.label) +
+        "</b><span>" +
+        esc(bidder ? bidder.name : "") +
+        '</span></p><p class="solo-tally-num" id="solo-tally-num">' +
         view.last.points +
-        ".</p></div>"
+        "</p>" +
+        ending +
+        "</div>"
       );
     }
-    if (view.forcedThrough) return '<div class="solo-banner"><strong>Going through.</strong><p>The partner card was still out.</p></div>';
+    if (view.phase === "done") {
+      const loser = view.players[view.loser];
+      const actions = isHost
+        ? '<div class="solo-actions"><button type="button" class="solo-btn solo-btn-solid" id="solo-new">New game</button><button type="button" class="solo-btn" id="solo-end">End the lobby</button></div>'
+        : "<p>Waiting for the host.</p>";
+      return (
+        '<div class="solo-banner"><strong>' +
+        esc(loser ? loser.name : "Someone") +
+        " loses.</strong><p>Everyone else reached 26.</p>" +
+        actions +
+        "</div>"
+      );
+    }
     return "";
   }
 
+  function armTally() {
+    if (!view || (view.phase !== "scored" && view.phase !== "done") || !view.last) return;
+    const mark = String(view.deal || 0) + ":" + view.last.contract + ":" + view.last.points;
+    if (tallyFor === mark) return;
+    tallyFor = mark;
+    tallyLanded = false;
+    const token = ++tallyId;
+    const points = view.last.points;
+    const seats = (view.last.scored || []).slice();
+    setTimeout(function () {
+      if (token !== tallyId) return;
+      const who = root.querySelector(".solo-tally-who");
+      if (who) who.classList.add("is-gone");
+    }, 900);
+    setTimeout(function () {
+      if (token !== tallyId) return;
+      const src = root.querySelector("#solo-tally-num");
+      if (!src) return;
+      const from = src.getBoundingClientRect();
+      const fx = from.left + from.width / 2;
+      const fy = from.top + from.height / 2;
+      seats.forEach(function (seat, i) {
+        const target = scoreRow(seat);
+        if (!target) return;
+        const num = target.querySelector(".solo-score-num") || target;
+        const to = num.getBoundingClientRect();
+        const dx = to.left + to.width / 2 - fx;
+        const dy = to.top + to.height / 2 - fy;
+        const awards = view.last.awards || {};
+        const mine = awards[seat] != null ? awards[seat] : points;
+        const ghost = document.createElement("p");
+        ghost.className = "solo-flypoint";
+        ghost.textContent = formatPoints(mine);
+        ghost.style.left = fx + "px";
+        ghost.style.top = fy + "px";
+        document.body.appendChild(ghost);
+        ghost.animate(
+          [
+            { transform: "translate(-50%, -50%) scale(1)", opacity: 1 },
+            { transform: "translate(calc(-50% + " + dx.toFixed(1) + "px), calc(-50% + " + dy.toFixed(1) + "px)) scale(0.62)", opacity: 1 },
+          ],
+          { duration: 820, delay: i * 80, easing: "cubic-bezier(.16,1,.3,1)", fill: "forwards" }
+        );
+        setTimeout(
+          function () {
+            ghost.remove();
+            if (token !== tallyId) return;
+            root.querySelectorAll('.solo-score[data-seat="' + seat + '"]').forEach(function (row) {
+              const cell = row.querySelector(".solo-score-num");
+              if (view.players[seat] && cell) cell.textContent = formatPoints(view.players[seat].points);
+              row.classList.add("is-landed");
+            });
+            if (i === 0) playCue("score");
+          },
+          820 + i * 80
+        );
+      });
+      setTimeout(
+        function () {
+          if (token === tallyId) tallyLanded = true;
+        },
+        860 + seats.length * 80
+      );
+    }, 1500);
+  }
+
   function actionsHtml() {
+    if (view.phase === "collect") return "";
     if (view.turn !== mySeat && view.phase !== "misdeal" && view.phase !== "scored" && view.phase !== "done") {
       const who = view.players[view.turn];
-      return '<p class="solo-note">' + esc(who ? who.name : "Someone") + " to play.</p>";
+      const verb =
+        view.phase === "bid" ? " to bid." : view.phase === "trump" ? " names trump." : view.phase === "call" ? " calls a partner." : " to play.";
+      return '<p class="solo-note solo-hint">' + esc(who ? displayName(who.name) : "Someone") + verb + "</p>";
     }
     if (view.phase === "bid") {
-      const bids = (myOffers && myOffers.kind === "bid" && myOffers.items) || (isHost ? E.legalBids(match, mySeat) : []);
+      const legal = (myOffers && myOffers.kind === "bid" && myOffers.items) || (isHost && match ? E.legalBids(match, mySeat) : []);
+      const hidden = ((view.locks || {})[mySeat] || {}).bids || [];
+      const bids = assist
+        ? legal
+        : ALL_BIDS.filter(function (id) {
+            return hidden.indexOf(id) === -1;
+          });
       return bids
         .map(function (id) {
-          const info = E.BID_INFO[id];
-          return '<button type="button" class="solo-chip" data-bid="' + id + '"><b>' + esc(info.points) + "</b>" + esc(info.label) + "</button>";
+          return '<button type="button" class="solo-chip solo-chip-' + id + '" data-bid="' + id + '">' + esc(bidLabel(id)) + "</button>";
         })
         .join("");
     }
@@ -772,11 +3121,12 @@
     if (view.phase === "frock-nolo")
       return '<button type="button" class="solo-btn solo-btn-solid" id="solo-clubs">Take the club frock</button><button type="button" class="solo-btn" id="solo-nolo">Let the nolo stand</button>';
     if (view.phase === "trump") {
-      const suits = (myOffers && myOffers.items) || E.SUITS;
-      const mark = { c: "♣", s: "♠", h: "♥", d: "♦" };
+      const suits = (myOffers && myOffers.items) || (isHost && match ? E.legalTrump(match, mySeat) : E.SUITS);
       return suits
         .map(function (s) {
-          return '<button type="button" class="solo-btn" data-suit="' + s + '">' + mark[s] + " " + esc(E.SUIT_NAME[s]) + "</button>";
+          return (
+            '<button type="button" class="solo-chip solo-chip-suit" data-suit="' + s + '">' + SUIT_MARK[s] + " " + esc(E.SUIT_NAME[s]) + "</button>"
+          );
         })
         .join("");
     }
@@ -796,18 +3146,127 @@
     if (view.phase === "go-through")
       return '<button type="button" class="solo-btn" id="solo-stop">Stop</button><button type="button" class="solo-btn solo-btn-solid" id="solo-through">Go through +2</button>';
     if (view.phase === "misdeal" && isHost) return '<button type="button" class="solo-btn solo-btn-solid" id="solo-again">Deal again</button>';
-    if (view.phase === "scored" && isHost) return '<button type="button" class="solo-btn solo-btn-solid" id="solo-again">Next hand</button>';
-    if (view.phase === "play" && view.turn === mySeat) {
-      const following = view.trick && view.trick.length;
-      return '<p class="solo-note">' + (following ? "Follow suit when you can." : "Your lead.") + "</p>";
-    }
-    if (view.phase === "done") return "";
     return "";
   }
 
+  function contractPoints(contract, trump) {
+    if (!trump && (contract === "frock" || contract === "wedding" || contract === "solo" || contract === "solo-du")) return "";
+    if (contract === "frock") return trump === "c" ? "4" : "2";
+    if (contract === "club-frock") return "4";
+    if (contract === "nolo") return "3";
+    if (contract === "wedding") return trump === "c" ? "6" : "4";
+    if (contract === "solo" || contract === "solo-du") {
+      const scored = { d: "5", h: "6", s: "7", c: "8" }[trump];
+      if (contract === "solo-du") return "26";
+      return scored || "";
+    }
+    if (contract === "updibuck") return "9";
+    if (contract === "grando") return "10";
+    if (contract === "grando-du") return "27";
+    return "";
+  }
+
+  function bidBoardHtml() {
+    const opening = view.phase === "bid" && !(view.bidLog && view.bidLog.length) ? " is-opening" : "";
+    if (!view.contract || !E.BID_INFO[view.contract]) {
+      if (view.phase !== "bid") return "";
+      return '<div class="solo-bidboard' + opening + '"><b>No bid yet</b></div>';
+    }
+    const info = E.BID_INFO[view.contract];
+    const fixed = contractPoints(view.contract, view.trump);
+    const points = fixed || String(info.points).replace(/\s+/g, "");
+    const trump = view.trump ? '<span class="solo-suit solo-suit-' + view.trump + '">' + SUIT_MARK[view.trump] + "</span> " : "";
+    let withCall = "";
+    if (view.partnerCall) {
+      const call = view.partnerCall;
+      const rank = call.rank === "a" ? "A" : RANK_LABEL[call.rank] || E.RANK_NAME[call.rank];
+      withCall =
+        " with " +
+        (call.unknown ? "Unknown " : "") +
+        esc(rank) +
+        '<span class="solo-suit solo-suit-' +
+        call.suit +
+        '">' +
+        SUIT_MARK[call.suit] +
+        "</span>";
+    }
+    const bidder = view.players[view.bidder];
+    const partner = view.partnerSeat != null && view.players[view.partnerSeat] ? view.players[view.partnerSeat] : null;
+    const who = (bidder ? displayName(bidder.name) : "") + (partner ? " & " + displayName(partner.name) : "");
+    return (
+      '<div class="solo-bidboard' +
+      opening +
+      '"><b>' +
+      trump +
+      esc(info.label) +
+      " (" +
+      esc(points) +
+      ")" +
+      withCall +
+      '</b><span class="solo-bid-who">' +
+      esc(who) +
+      "</span></div>"
+    );
+  }
+
+  function rebukeHtml() {
+    if (!view.rebuke) return "";
+    const where = posClass(view.rebuke.seat) || "south";
+    return '<div class="solo-rebuke solo-rebuke-' + where + '">' + esc(view.rebuke.text) + "</div>";
+  }
+
+  function tauntHtml(seat) {
+    if (!view.taunt || !view.taunt.seats || view.taunt.seats.indexOf(seat) === -1) return "";
+    const age = Date.now() - (view.taunt.at || Date.now());
+    if (age > 900) return "";
+    const kind = view.taunt.kind === "mad" ? "mad" : "haha";
+    return (
+      '<span class="solo-' +
+      kind +
+      '" style="--power:' +
+      Number(view.taunt.power || 0.5).toFixed(2) +
+      ";animation-delay:-" +
+      Math.max(0, Math.round(age)) +
+      'ms">' +
+      esc(view.taunt.text) +
+      "</span>"
+    );
+  }
+
+  function centerHtml() {
+    if (view.phase === "play" || view.phase === "collect") return "";
+    const html = actionsHtml();
+    if (!html) return "";
+    const opening = view.phase === "bid" && !(view.bidLog && view.bidLog.length);
+    return '<div class="solo-center' + (opening ? " is-opening" : "") + '"><div class="solo-actions">' + html + "</div></div>";
+  }
+
+  function playHint() {
+    if (!assist || view.phase !== "play" || view.turn !== mySeat) return "";
+    const following = view.trick && view.trick.length;
+    return '<p class="solo-note solo-hint">' + (following ? "Follow suit when you can." : "Your lead.") + "</p>";
+  }
+
   document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") {
+      const panel = root.querySelector("#solo-options-panel");
+      if (panel && !panel.hidden) {
+        optionsOpen = false;
+        panel.hidden = true;
+        ev.preventDefault();
+        return;
+      }
+      if (document.body.classList.contains("solo-fill")) {
+        wantFill = false;
+        document.body.classList.remove("solo-fill");
+        if (view) paint();
+        else paintGate();
+        ev.preventDefault();
+      }
+      return;
+    }
     if (!view || view.phase !== "play" || view.turn !== mySeat) return;
-    if (ev.target && /input|textarea/i.test(ev.target.tagName)) return;
+    if (ev.target && /input|textarea|select/i.test(ev.target.tagName)) return;
     const n = Number(ev.key);
     if (!n) return;
     const buttons = root.querySelectorAll(".solo-card-playable");
@@ -815,7 +3274,32 @@
     if (btn) btn.click();
   });
 
-  const params = new URLSearchParams(location.search);
-  if (params.get("table")) paintGate();
-  else paintGate();
+  window.addEventListener("pagehide", function () {
+    if (leftClean || !code) return;
+    if (isHost) send({ kind: "close", reason: "The host left." });
+    else send({ kind: "bye" });
+  });
+
+  function toggleSound() {
+    soundOn = !soundOn;
+    localStorage.setItem("solo-sound", soundOn ? "on" : "off");
+    if (soundOn) pokeJazz();
+    else applyJazzGain();
+    if (view) paint();
+    else refreshSpeaker();
+  }
+
+  function refreshSpeaker() {
+    const btn = root.querySelector("#solo-sound");
+    if (!btn) return;
+    const holder = document.createElement("div");
+    holder.innerHTML = speakerButton();
+    const next = holder.firstChild;
+    btn.replaceWith(next);
+    next.onclick = toggleSound;
+  }
+
+  document.addEventListener("pointerdown", pokeJazz, true);
+  paintGate();
+  pokeJazz();
 })();

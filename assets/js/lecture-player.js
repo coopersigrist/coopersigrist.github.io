@@ -123,7 +123,11 @@
     }
     if (ready()) start();
     else {
-      ["seeked", "loadeddata", "canplay"].forEach((ev) => v.addEventListener(ev, () => { if (ready()) start(); }));
+      ["seeked", "loadeddata", "canplay"].forEach((ev) =>
+        v.addEventListener(ev, () => {
+          if (ready()) start();
+        })
+      );
       setTimeout(start, 4000);
     }
     history.replaceState(null, "", "#" + (i + 1));
@@ -263,7 +267,10 @@
         return;
       }
       if (e.key !== "Enter") return;
-      const v = input.value.trim().toLowerCase().replace(/^beat\s*/, "");
+      const v = input.value
+        .trim()
+        .toLowerCase()
+        .replace(/^beat\s*/, "");
       if (/^s\d+$/.test(v)) {
         closeMenu();
         go(parseInt(v.slice(1), 10) - 1);
