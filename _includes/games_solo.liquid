@@ -265,13 +265,216 @@
   .solo-options-panel .solo-btn {
     width: 100%;
   }
-  .solo-options-panel select,
-  .solo-options-panel input[type='range'] {
+  /* Control look. Change these to restyle every switch, slider, and menu select. */
+  .solo-app {
+    --ctl-ink: #140c24;
+    --ctl-paper: #fff6d8;
+    --ctl-track: #e7d8b0;
+    --ctl-fill: #14a35c;
+    --ctl-thumb: #fffdf8;
+    --ctl-accent: #ff6d4d;
+    --ctl-radius: 999px;
+  }
+  .solo-field,
+  .solo-mix {
+    display: block;
+    margin: 0 0 0.9rem;
+    font-weight: 800;
+  }
+  .solo-mix span,
+  .solo-field span {
+    display: block;
+  }
+  .solo-select,
+  .solo-num {
     display: block;
     width: 100%;
-    margin-top: 0.25rem;
-    background: #fff;
-    color: #140c24;
+    box-sizing: border-box;
+    margin-top: 0.3rem;
+    padding: 0.45rem 0.7rem;
+    border: 3px solid var(--ctl-ink);
+    border-radius: 12px;
+    background: var(--ctl-paper);
+    color: var(--ctl-ink);
+    font: inherit;
+    font-weight: 800;
+    box-shadow: 2px 2px 0 var(--ctl-ink);
+  }
+  .solo-app .solo-select {
+    appearance: none;
+    padding-right: 2.1rem;
+    cursor: pointer;
+    color: var(--ctl-ink);
+    background-color: var(--ctl-paper);
+    background-image: linear-gradient(45deg, transparent 50%, var(--ctl-ink) 50%), linear-gradient(135deg, var(--ctl-ink) 50%, transparent 50%);
+    background-position:
+      calc(100% - 16px) 55%,
+      calc(100% - 10px) 55%;
+    background-size:
+      6px 6px,
+      6px 6px;
+    background-repeat: no-repeat;
+  }
+  .solo-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    display: block;
+    width: 100%;
+    height: 26px;
+    margin: 0.28rem 0 0;
+    background: transparent;
+    cursor: pointer;
+  }
+  .solo-slider::-webkit-slider-runnable-track {
+    height: 12px;
+    border: 3px solid var(--ctl-ink);
+    border-radius: var(--ctl-radius);
+    background:
+      linear-gradient(var(--ctl-fill), var(--ctl-fill)) 0 0 / var(--pct, 50%) 100% no-repeat,
+      var(--ctl-track);
+    box-shadow: 2px 2px 0 var(--ctl-ink);
+  }
+  .solo-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 18px;
+    height: 18px;
+    margin-top: -6px;
+    border: 3px solid var(--ctl-ink);
+    border-radius: 50%;
+    background: var(--ctl-thumb);
+  }
+  .solo-slider::-moz-range-track {
+    height: 12px;
+    border: 3px solid var(--ctl-ink);
+    border-radius: var(--ctl-radius);
+    background: var(--ctl-track);
+    box-shadow: 2px 2px 0 var(--ctl-ink);
+  }
+  .solo-slider::-moz-range-progress {
+    height: 12px;
+    background: var(--ctl-fill);
+    border-radius: var(--ctl-radius);
+  }
+  .solo-slider::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+    border: 3px solid var(--ctl-ink);
+    border-radius: 50%;
+    background: var(--ctl-thumb);
+  }
+  .solo-switch {
+    display: flex !important;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 0.85rem;
+    font-weight: 800;
+    cursor: pointer;
+  }
+  .solo-switch input {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+  }
+  .solo-switch-ui {
+    position: relative;
+    width: 48px;
+    height: 28px;
+    flex: 0 0 auto;
+    border: 3px solid var(--ctl-ink);
+    border-radius: var(--ctl-radius);
+    background: var(--ctl-track);
+    box-shadow: 2px 2px 0 var(--ctl-ink);
+  }
+  .solo-switch-ui::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border: 2px solid var(--ctl-ink);
+    border-radius: 50%;
+    background: var(--ctl-thumb);
+  }
+  .solo-switch input:checked + .solo-switch-ui {
+    background: var(--ctl-fill);
+  }
+  .solo-switch input:checked + .solo-switch-ui::after {
+    left: 22px;
+  }
+  .solo-switch input:focus-visible + .solo-switch-ui,
+  .solo-slider:focus-visible,
+  .solo-select:focus-visible,
+  .solo-num:focus-visible {
+    outline: 3px solid var(--ctl-accent);
+    outline-offset: 2px;
+  }
+  .solo-music-panel {
+    width: 248px;
+  }
+  .solo-mix-row {
+    margin: 0 0 0.65rem;
+  }
+  .solo-mix-row:last-child {
+    margin-bottom: 0;
+  }
+  .solo-mix-name {
+    display: block;
+    font-weight: 800;
+  }
+  .solo-mode {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0.15rem 0 0.1rem;
+  }
+  .solo-mode-btn {
+    appearance: none;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 3px solid var(--ctl-ink);
+    border-radius: 8px;
+    background: var(--ctl-paper);
+    color: var(--ctl-ink);
+    font: inherit;
+    font-weight: 800;
+    line-height: 1;
+    box-shadow: 2px 2px 0 var(--ctl-ink);
+    cursor: pointer;
+  }
+  .solo-mode-name {
+    flex: 1;
+    text-align: center;
+    font-size: 0.84rem;
+    font-weight: 800;
+  }
+  .solo-music-panel .solo-mix {
+    margin: 0;
+  }
+  .solo-music-panel .solo-slider {
+    height: 16px;
+    margin-top: 0;
+  }
+  .solo-music-panel .solo-slider::-webkit-slider-runnable-track {
+    height: 8px;
+  }
+  .solo-music-panel .solo-slider::-webkit-slider-thumb {
+    width: 14px;
+    height: 14px;
+    margin-top: -6px;
+  }
+  .solo-music-panel .solo-slider::-moz-range-track,
+  .solo-music-panel .solo-slider::-moz-range-progress {
+    height: 8px;
+  }
+  .solo-music-panel .solo-slider::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+  }
+  body.solo-nonny .solo-music-menu {
+    display: none !important;
   }
   .solo-bar {
     display: flex;
@@ -499,8 +702,15 @@
   .solo-dealer-pip.is-inline {
     position: static;
     display: inline-flex;
+    width: 22px;
+    height: 22px;
     margin-left: 6px;
+    font-size: 0.8rem;
     vertical-align: middle;
+  }
+  .solo-nameblock {
+    position: relative;
+    z-index: 7;
   }
   .solo-seat-name.solo-live {
     background: #ff6d4d;
@@ -752,7 +962,7 @@
   }
   .solo-chatline b {
     font-weight: 700;
-    color: #efe6d2;
+    color: inherit;
   }
   .solo-playfield {
     position: relative;
@@ -875,8 +1085,20 @@
   .solo-back {
     box-sizing: border-box;
     border: 3px solid #140c24;
-    border-radius: 12px;
-    box-shadow: 3px 3px 0 #140c24;
+    border-radius: 14px;
+    box-shadow: none;
+    overflow: hidden;
+    background: #fffdf8;
+  }
+  .solo-play {
+    box-shadow: 3px 4px 0 #140c24;
+  }
+  .solo-hand .solo-card .solo-svg,
+  .solo-back .solo-svg,
+  .solo-play .solo-svg {
+    width: calc(100% + 4px);
+    height: calc(100% + 4px);
+    margin: -2px;
     overflow: hidden;
   }
   .solo-card {
@@ -1278,19 +1500,22 @@
   .solo-say {
     position: absolute;
     left: 50%;
-    bottom: calc(100% + 4px);
+    bottom: calc(100% + 12px);
     transform: translateX(-50%);
-    z-index: 6;
-    max-width: 11rem;
-    padding: 0.15rem 0.55rem;
+    z-index: 8;
+    width: max-content;
+    max-width: 12rem;
+    padding: 0.28rem 0.6rem;
     border: 3px solid #140c24;
     border-radius: 12px;
     background: #fff6d8;
     color: #140c24;
     font-weight: 800;
     line-height: 1.2;
-    white-space: nowrap;
+    text-align: center;
+    white-space: normal;
     pointer-events: none;
+    box-shadow: 3px 3px 0 #140c24;
   }
   .solo-sitters {
     position: absolute;
@@ -2209,6 +2434,20 @@
     body.solo-fill.solo-nonny .solo-table,
     body.solo-fill.solo-nonny .solo-table.is-history-closed {
       grid-template-columns: minmax(230px, 320px) minmax(0, 1fr);
+    }
+    body.solo-fill.solo-nonny .solo-bottom {
+      grid-column: 2;
+    }
+  }
+  @media (min-width: 1100px) and (min-height: 1300px) {
+    body.solo-fill .solo-table {
+      padding-top: 96px;
+    }
+    body.solo-fill .solo-felt {
+      border-radius: 220px;
+      height: calc(100% - 20px);
+      max-height: calc(100% - 20px);
+      margin-top: 8px;
     }
   }
   @media (max-width: 1400px) {
