@@ -129,6 +129,13 @@
   let view = null;
   let mySeat = -1;
   let myHand = [];
+  let handOrder = [];
+  let handDeal = null;
+  let chatDraft = "";
+  let chatCaret = 0;
+  let chatFocused = false;
+  let chatHold = false;
+  let suppressCardClick = false;
   let myOffers = null;
   let pendingCall = null;
   let soundOn = localStorage.getItem("solo-sound") !== "off";
@@ -170,6 +177,7 @@
   let leftClean = false;
   let botTimer = null;
   let helloTimer = null;
+  let helloTries = 0;
   let bc = null;
   let mqttClient = null;
   let relayOn = false;
@@ -617,11 +625,23 @@
     return "coopersolo/v1/" + code;
   }
 
-  function send(msg) {
+  const ICE = { iceServers: [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }] };
+  let peers = {};
+
+  function stamp(msg) {
     msg.id = msg.id || pid + "-" + Date.now() + "-" + Math.random().toString(36).slice(2);
     msg.from = pid;
     msg.code = code;
-    if (bc) bc.postMessage(msg);
+    return msg;
+  }
+
+  function relay(msg) {
+    stamp(msg);
+    if (bc) {
+      try {
+        bc.postMessage(msg);
+      } catch (err) {}
+    }
     if (mqttClient && relayOn) {
       try {
         mqttClient.publish(topic(), JSON.stringify(msg));
@@ -629,10 +649,167 @@
     }
   }
 
+  function linkOpen() {
+    return Object.keys(peers).some(function (id) {
+      return peers[id].open;
+    });
+  }
+
+  function markLink() {
+    if (!root) return;
+    if (linkOpen()) root.dataset.link = "direct";
+    else if (relayOn) root.dataset.link = "relay";
+    else root.dataset.link = "local";
+  }
+
+  function relayStillNeeded() {
+    const people = (match && match.players) || (view && view.players) || [];
+    let waiting = false;
+    let any = false;
+    people.forEach(function (p) {
+      if (!p || !p.pid || p.bot || p.pid === pid) return;
+      any = true;
+      const peer = peers[p.pid];
+      if (!peer || !peer.open) waiting = true;
+    });
+    if (!any) return true;
+    return waiting;
+  }
+
+  function send(msg) {
+    stamp(msg);
+    const text = JSON.stringify(msg);
+    Object.keys(peers).forEach(function (id) {
+      const peer = peers[id];
+      if (!peer.open || !peer.dc) return;
+      try {
+        peer.dc.send(text);
+      } catch (err) {
+        peer.open = false;
+      }
+    });
+    if (bc) {
+      try {
+        bc.postMessage(msg);
+      } catch (err) {}
+    }
+    if (relayStillNeeded() && mqttClient && relayOn) {
+      try {
+        mqttClient.publish(topic(), text);
+      } catch (err) {}
+    }
+    markLink();
+  }
+
+  function bindChannel(peer, dc) {
+    peer.dc = dc;
+    dc.onopen = function () {
+      peer.open = true;
+      markLink();
+    };
+    dc.onclose = function () {
+      peer.open = false;
+      markLink();
+    };
+    dc.onmessage = function (ev) {
+      try {
+        onPacket(JSON.parse(ev.data));
+      } catch (err) {}
+    };
+  }
+
+  function flushIce(peer) {
+    if (!peer.pc.remoteDescription) return;
+    peer.ice.forEach(function (candidate) {
+      peer.pc.addIceCandidate(candidate).catch(function () {});
+    });
+    peer.ice = [];
+  }
+
+  function ensurePeer(remotePid, makeOffer) {
+    if (!remotePid || remotePid === pid || !window.RTCPeerConnection) return null;
+    const existing = peers[remotePid];
+    if (existing && existing.pc.connectionState !== "failed" && existing.pc.connectionState !== "closed") {
+      if (makeOffer && existing.pc.localDescription && !existing.open) relay({ kind: "signal", to: remotePid, signal: { sdp: existing.pc.localDescription } });
+      return existing;
+    }
+    if (existing) {
+      try {
+        existing.pc.close();
+      } catch (err) {}
+    }
+    const pc = new RTCPeerConnection(ICE);
+    const peer = { pc: pc, dc: null, open: false, ice: [], remote: remotePid };
+    peers[remotePid] = peer;
+    pc.onicecandidate = function (ev) {
+      if (!ev.candidate) return;
+      relay({ kind: "signal", to: remotePid, signal: { ice: ev.candidate } });
+    };
+    pc.onconnectionstatechange = function () {
+      if (pc.connectionState === "failed" || pc.connectionState === "closed") peer.open = false;
+      markLink();
+    };
+    if (makeOffer) {
+      bindChannel(peer, pc.createDataChannel("solo"));
+      pc.createOffer()
+        .then(function (offer) {
+          return pc.setLocalDescription(offer);
+        })
+        .then(function () {
+          relay({ kind: "signal", to: remotePid, signal: { sdp: pc.localDescription } });
+        })
+        .catch(function () {});
+    } else {
+      pc.ondatachannel = function (ev) {
+        bindChannel(peer, ev.channel);
+      };
+    }
+    return peer;
+  }
+
+  function onSignal(msg) {
+    if (!msg || msg.to !== pid || !msg.signal) return;
+    const peer = ensurePeer(msg.from, false);
+    if (!peer) return;
+    const signal = msg.signal;
+    if (signal.sdp) {
+      peer.pc
+        .setRemoteDescription(signal.sdp)
+        .then(function () {
+          flushIce(peer);
+          if (signal.sdp.type !== "offer") return null;
+          return peer.pc.createAnswer().then(function (answer) {
+            return peer.pc.setLocalDescription(answer);
+          });
+        })
+        .then(function () {
+          if (!peer.pc.localDescription || signal.sdp.type !== "offer") return;
+          relay({ kind: "signal", to: msg.from, signal: { sdp: peer.pc.localDescription } });
+        })
+        .catch(function () {});
+      return;
+    }
+    if (signal.ice) {
+      peer.ice.push(signal.ice);
+      flushIce(peer);
+    }
+  }
+
+  function closePeers() {
+    Object.keys(peers).forEach(function (id) {
+      try {
+        peers[id].pc.close();
+      } catch (err) {}
+    });
+    peers = {};
+    markLink();
+  }
+
   function onPacket(msg) {
     if (!msg || msg.from === pid || msg.code !== code || seen.has(msg.id)) return;
     seen.add(msg.id);
     if (msg.kind === "hello") return onHello(msg);
+    if (msg.kind === "signal") return onSignal(msg);
     if (msg.kind === "act") return onAct(msg);
     if (msg.kind === "state") return onState(msg);
     if (msg.kind === "reject" && msg.to === pid) {
@@ -657,10 +834,12 @@
     script.onload = function () {
       if (!window.mqtt) return;
       mqttClient = window.mqtt.connect("wss://broker.emqx.io:8084/mqtt", {
-        clientId: "solo" + pid.slice(0, 10),
+        clientId: "s" + Math.random().toString(36).slice(2, 10) + pid.slice(0, 6),
         clean: true,
-        connectTimeout: 5000,
-        reconnectPeriod: 2500,
+        keepalive: 30,
+        protocolVersion: 4,
+        connectTimeout: 8000,
+        reconnectPeriod: 1500,
       });
       mqttClient.on("connect", function () {
         relayOn = true;
@@ -692,7 +871,10 @@
     const known = match.players.findIndex(function (p) {
       return p.pid === msg.pid;
     });
-    if (known >= 0) return broadcast();
+    if (known >= 0) {
+      ensurePeer(msg.pid, true);
+      return broadcast();
+    }
     if (match.phase !== "lobby") return send({ kind: "reject", to: msg.pid, error: "That table has already dealt." });
     if (match.players.length >= 7) return send({ kind: "reject", to: msg.pid, error: "That table is full (7)." });
     const name =
@@ -701,6 +883,7 @@
         .trim()
         .slice(0, 18) || "Guest";
     match.players.push({ name: name, points: 0, bot: false, pid: msg.pid, away: false });
+    ensurePeer(msg.pid, true);
     broadcast();
   }
 
@@ -747,7 +930,7 @@
     mySeat = view.players.findIndex(function (p) {
       return p.pid === pid;
     });
-    if (mySeat >= 0) clearInterval(helloTimer);
+    if (mySeat >= 0 && (linkOpen() || helloTries > 8)) clearInterval(helloTimer);
     const hands = msg.snap.hands || [];
     myHand = mySeat >= 0 && hands[mySeat] ? hands[mySeat] : [];
     myOffers = msg.snap.offers ? msg.snap.offers[mySeat] : null;
@@ -1062,18 +1245,51 @@
     return { suit: best, count: n[best] };
   }
 
+  function trumpScore(hand, suit) {
+    let score = 0;
+    (hand || []).forEach(function (c) {
+      if (!c || c.wild || c.suit !== suit) return;
+      score += 2;
+      if (c.rank === "7" || c.rank === "a") score += 3;
+      if (c.rank === "k" || c.rank === "t") score += 1;
+    });
+    return score;
+  }
+
   function pickTrump(seat, level) {
     const hand = match.hands[seat] || [];
     const held = E.legalTrump(match, seat);
     if (!held.length) return null;
     if (level === "easy") return held[0];
-    const long = longestSuit(hand).suit;
-    return held.indexOf(long) === -1 ? held[0] : long;
+    let best = held[0];
+    let bestScore = -1;
+    held.forEach(function (s) {
+      const score = trumpScore(hand, s);
+      if (score > bestScore) {
+        bestScore = score;
+        best = s;
+      }
+    });
+    return best;
+  }
+
+  function hasBid(bids, id) {
+    return bids.indexOf(id) !== -1;
+  }
+
+  function cheapestBid(bids) {
+    const rank = { pass: 0, frock: 2, nolo: 3, "club-frock": 4, wedding: 5, solo: 6, updibuck: 7, grando: 8, "solo-du": 9, "grando-du": 10 };
+    let best = bids[0];
+    bids.forEach(function (b) {
+      const rb = rank[b] == null ? 99 : rank[b];
+      const ra = rank[best] == null ? 99 : rank[best];
+      if (rb < ra) best = b;
+    });
+    return best;
   }
 
   function pickBid(seat, bids, level) {
     if (!bids || !bids.length) return "pass";
-    if (bids.indexOf("pass") === -1) return bids[0];
     const hand = match.hands[seat] || [];
     const queens =
       hand.some(function (c) {
@@ -1082,13 +1298,37 @@
       hand.some(function (c) {
         return c.id === "qs";
       });
+    const tally = suitTally(hand);
     const long = longestSuit(hand).count;
-    if (level === "easy") return "pass";
-    if (queens && bids.indexOf("wedding") !== -1) return "wedding";
-    if (long >= 5 && bids.indexOf("solo") !== -1) return "solo";
-    if (isSigrist(level) && long >= 4 && bids.indexOf("solo") !== -1) return "solo";
-    if (long >= 4 && bids.indexOf("frock") !== -1) return "frock";
-    return "pass";
+    const out = !!(match.players[seat] && match.players[seat].points >= 26);
+    if (out) {
+      if (queens && hasBid(bids, "wedding")) return "wedding";
+      if (level !== "easy" && hasBid(bids, "club-frock") && tally.c >= 4) return "club-frock";
+      if (hasBid(bids, "pass")) return "pass";
+      return cheapestBid(bids);
+    }
+    if (level === "easy") {
+      if (hasBid(bids, "pass")) return "pass";
+      if (queens && hasBid(bids, "wedding")) return "wedding";
+      if (hasBid(bids, "solo")) return "solo";
+      if ((long >= 4 || queens) && hasBid(bids, "solo-du")) return "solo-du";
+      return cheapestBid(bids);
+    }
+    const sharp = isSigrist(level);
+    if (queens && hasBid(bids, "wedding") && long < (sharp ? 6 : 7)) return "wedding";
+    if (hasBid(bids, "solo") && long >= (sharp ? 4 : 5)) return "solo";
+    if (queens && hasBid(bids, "wedding")) return "wedding";
+    if (hasBid(bids, "frock") && long >= 4) return "frock";
+    if (hasBid(bids, "club-frock") && tally.c >= (sharp ? 4 : 5)) return "club-frock";
+    if (sharp && !queens && long <= 2 && hasBid(bids, "nolo")) return "nolo";
+    if (hasBid(bids, "pass")) return "pass";
+    if (hasBid(bids, "solo")) return "solo";
+    if (hasBid(bids, "frock")) return "frock";
+    if ((long >= 5 || (queens && long >= 4)) && hasBid(bids, "solo-du")) return "solo-du";
+    if (!queens && long <= 2 && hasBid(bids, "updibuck")) return "updibuck";
+    if (!queens && long <= 2 && hasBid(bids, "grando")) return "grando";
+    if (hasBid(bids, "solo-du")) return "solo-du";
+    return cheapestBid(bids);
   }
 
   function isSigrist(level) {
@@ -1136,6 +1376,40 @@
     return cards;
   }
 
+  function onBidTeam(seat) {
+    return seat === match.bidder || (match.partnerSeat != null && seat === match.partnerSeat);
+  }
+
+  function trickBest() {
+    let best = -1;
+    let seat = -1;
+    (match.trick || []).forEach(function (play) {
+      const s = cardStrength(play.card);
+      if (s > best) {
+        best = s;
+        seat = play.seat;
+      }
+    });
+    return { best: best, seat: seat };
+  }
+
+  function cheapestWinner(cards, best) {
+    for (let i = 0; i < cards.length; i++) {
+      if (cardStrength(cards[i]) > best) return cards[i].id;
+    }
+    return null;
+  }
+
+  function leadCard(cards, team, level) {
+    if (!cards.length) return null;
+    if (!team || cards.length === 1) return cards[0].id;
+    const top = cards[cards.length - 1];
+    const under = cards[cards.length - 2];
+    const boss = cardStrength(top) >= 998;
+    if (boss && (isSigrist(level) || cardStrength(top) - cardStrength(under) > 20)) return under.id;
+    return top.id;
+  }
+
   function pickPlay(seat, legal, level) {
     const must = calledId(seat, legal);
     if (must) return must;
@@ -1143,18 +1417,12 @@
     if (!cards.length) return legal[legal.length - 1];
     if (level === "easy") return cards[0].id;
     if (match.contract === "nolo" || match.contract === "updibuck") return pickMisere(seat, cards);
-    const high = cards[cards.length - 1];
-    if (!isSigrist(level)) return seat === match.bidder ? high.id : cards[Math.min(1, cards.length - 1)].id;
-    if (!match.trick.length) return seat === match.bidder || seat === match.partnerSeat ? high.id : cards[0].id;
-    let best = -1;
-    match.trick.forEach(function (play) {
-      const s = E.strength(play.card, match.trump, match.leadSuit, match.partnerCall);
-      if (s > best) best = s;
-    });
-    for (let i = 0; i < cards.length; i++) {
-      if (E.strength(cards[i], match.trump, match.leadSuit, match.partnerCall) > best) return cards[i].id;
-    }
-    return cards[0].id;
+    const team = onBidTeam(seat);
+    if (!match.trick.length) return leadCard(cards, team, level);
+    const info = trickBest();
+    const winnerOnTeam = info.seat === match.bidder || (match.partnerSeat != null && info.seat === match.partnerSeat);
+    if (team === winnerOnTeam) return cards[0].id;
+    return cheapestWinner(cards, info.best) || cards[0].id;
   }
 
   function publishExtras() {
@@ -1570,6 +1838,71 @@
     });
   }
 
+  function printedSort(hand) {
+    const order = { c: 1, s: 2, h: 3, d: 4 };
+    const rank = { a: 8, k: 7, q: 6, j: 5, t: 4, "9": 3, "8": 2, "7": 1 };
+    return hand.slice().sort(function (a, b) {
+      const ka = order[a.suit] || 5;
+      const kb = order[b.suit] || 5;
+      if (ka !== kb) return ka - kb;
+      return (rank[b.rank] || 0) - (rank[a.rank] || 0);
+    });
+  }
+
+  function arrangeHand(hand) {
+    if (!hand || !hand.length) {
+      handOrder = [];
+      return [];
+    }
+    if (assist) return sorted(hand);
+    const deal = view ? view.deal : 0;
+    if (handDeal !== deal) {
+      handDeal = deal;
+      handOrder = [];
+    }
+    const byId = {};
+    hand.forEach(function (c) {
+      byId[c.id] = c;
+    });
+    const kept = [];
+    handOrder.forEach(function (id) {
+      if (byId[id]) {
+        kept.push(byId[id]);
+        delete byId[id];
+      }
+    });
+    const fresh = [];
+    hand.forEach(function (c) {
+      if (byId[c.id]) fresh.push(c);
+    });
+    if (!kept.length) {
+      const ordered = printedSort(hand);
+      handOrder = ordered.map(function (c) {
+        return c.id;
+      });
+      return ordered;
+    }
+    fresh.forEach(function (c) {
+      kept.push(c);
+    });
+    handOrder = kept.map(function (c) {
+      return c.id;
+    });
+    return kept;
+  }
+
+  function reorderHand(fromId, beforeId) {
+    if (assist || !fromId || fromId === beforeId) return;
+    const next = handOrder.filter(function (id) {
+      return id !== fromId;
+    });
+    const at = next.indexOf(beforeId);
+    if (at < 0) next.push(fromId);
+    else next.splice(at, 0, fromId);
+    handOrder = next;
+    paint();
+  }
+
   function titleHtml() {
     return (
       '<h1 class="solo-title" aria-label="Solo"><span>S</span><span>o</span><span>l</span><span>o</span></h1>' +
@@ -1888,8 +2221,10 @@
       view = { phase: "lobby", players: [], log: ["Asking for a seat…"] };
       send({ kind: "hello", name: myName, pid: pid });
       clearInterval(helloTimer);
+      helloTries = 0;
       helloTimer = setInterval(function () {
-        if (mySeat >= 0) return clearInterval(helloTimer);
+        helloTries += 1;
+        if (mySeat >= 0 && (linkOpen() || helloTries > 8)) return clearInterval(helloTimer);
         send({ kind: "hello", name: myName, pid: pid });
       }, 1200);
       paint();
@@ -2227,6 +2562,7 @@
     leftClean = true;
     clearTimeout(botTimer);
     clearInterval(helloTimer);
+    closePeers();
     if (bc) bc.close();
     if (mqttClient) mqttClient.end(true);
     bc = null;
@@ -2257,6 +2593,7 @@
     }
     clearTimeout(botTimer);
     clearInterval(helloTimer);
+    closePeers();
     if (bc) bc.close();
     if (mqttClient) mqttClient.end(true);
     bc = null;
@@ -2401,7 +2738,15 @@
       };
     if (assistInput)
       assistInput.onchange = function () {
-        assist = assistInput.checked;
+        const next = assistInput.checked;
+        if (assist && !next) {
+          const raw = (view && view.hands && mySeat >= 0 && view.hands[mySeat]) || myHand || [];
+          handOrder = sorted(raw).map(function (c) {
+            return c.id;
+          });
+          handDeal = view ? view.deal : 0;
+        }
+        assist = next;
         localStorage.setItem("solo-assist", assist ? "on" : "off");
         paint();
       };
@@ -2496,7 +2841,7 @@
           '"><b>' +
           esc(displayName(p.name)) +
           ':</b> <span class="solo-score-num">' +
-          formatPoints(shownPoints(i, p)) +
+          (p.out ? "out" : formatPoints(shownPoints(i, p))) +
           "</span></span>"
         );
       })
@@ -2529,6 +2874,31 @@
     return out.join("");
   }
 
+  function rememberChat() {
+    if (chatHold) return;
+    const input = root.querySelector("#solo-chat-form input");
+    if (!input) return;
+    chatDraft = input.value;
+    chatCaret = input.selectionStart || 0;
+    chatFocused = document.activeElement === input;
+  }
+
+  function restoreChat() {
+    const input = root.querySelector("#solo-chat-form input");
+    if (!input) return;
+    if (chatDraft) input.value = chatDraft;
+    input.addEventListener("input", function () {
+      chatDraft = input.value;
+      chatCaret = input.selectionStart || input.value.length;
+    });
+    if (!chatFocused) return;
+    input.focus();
+    const pos = Math.min(chatCaret, input.value.length);
+    try {
+      input.setSelectionRange(pos, pos);
+    } catch (err) {}
+  }
+
   function bindChat() {
     const form = root.querySelector("#solo-chat-form");
     if (!form) return;
@@ -2536,7 +2906,12 @@
       ev.preventDefault();
       const input = form.querySelector("input");
       if (!input) return;
-      postChat(input.value);
+      const text = input.value;
+      chatDraft = "";
+      chatCaret = 0;
+      chatHold = true;
+      postChat(text);
+      chatHold = false;
       input.value = "";
     };
     const toggle = root.querySelector("#solo-history-toggle");
@@ -2657,6 +3032,7 @@
 
   function paintTable() {
     rememberLog();
+    rememberChat();
     if (view.phase === "scored" || view.phase === "done") {
       if (!heldPoints && prevPoints && prevPoints.length === (view.players || []).length) heldPoints = prevPoints.slice();
     } else {
@@ -2672,7 +3048,7 @@
     const players = view.players || [];
     const active = view.active || [];
     const legal = isHost && match && match.turn === mySeat ? playsFor(mySeat) : guestLegal();
-    const hand = sorted(view.reveal && view.hands && view.hands[mySeat] ? view.hands[mySeat] : myHand || []);
+    const hand = arrangeHand(view.reveal && view.hands && view.hands[mySeat] ? view.hands[mySeat] : myHand || []);
     const updi = view.contract === "updibuck" && !!(view.reveal || view.faceUp);
     const seats = active
       .map(function (seat) {
@@ -2754,7 +3130,7 @@
       "</div>" +
       leaveDialog() +
       '<div class="solo-bottom"><div class="solo-playfield"><div class="solo-hand' +
-      (updi && mySeat >= 0 ? " is-piles" : "") +
+      (updi && mySeat >= 0 ? " is-piles" : !assist ? " is-arranged" : "") +
       '">' +
       (updi && mySeat >= 0
         ? suitPiles(hand, true, legal)
@@ -2779,14 +3155,132 @@
     bindChrome();
     bindLog();
     bindChat();
+    restoreChat();
     bindTable();
     armSweep();
     armTally();
   }
 
+  let handFloat = null;
+
+  function clearHandFloat() {
+    document.body.classList.remove("is-hand-drag");
+    if (handFloat && handFloat.parentNode) handFloat.parentNode.removeChild(handFloat);
+    handFloat = null;
+    root.querySelectorAll(".solo-drop-ghost").forEach(function (el) {
+      el.remove();
+    });
+    root.querySelectorAll(".solo-fan-slot.is-drag-source").forEach(function (el) {
+      el.classList.remove("is-drag-source");
+    });
+  }
+
+  function bindArrange() {
+    if (assist) return;
+    const handEl = root.querySelector(".solo-hand.is-arranged");
+    if (!handEl) return;
+    clearHandFloat();
+    handEl.querySelectorAll(".solo-fan-slot").forEach(function (slot) {
+      const btn = slot.querySelector("[data-card]");
+      if (!btn) return;
+      const id = btn.getAttribute("data-card");
+      let drag = null;
+      let ghost = null;
+      function moveFloat(ev) {
+        if (!handFloat) return;
+        const w = handFloat.offsetWidth;
+        const h = handFloat.offsetHeight;
+        handFloat.style.transform = "translate(" + (ev.clientX - w / 2) + "px," + (ev.clientY - h * 0.62) + "px)";
+      }
+      function placeGhost(x) {
+        if (!ghost) return;
+        const slots = handEl.querySelectorAll(".solo-fan-slot:not(.is-drag-source):not(.solo-drop-ghost)");
+        let before = null;
+        for (let i = 0; i < slots.length; i++) {
+          const rect = slots[i].getBoundingClientRect();
+          if (x < rect.left + rect.width / 2) {
+            before = slots[i];
+            break;
+          }
+        }
+        if (before) handEl.insertBefore(ghost, before);
+        else handEl.appendChild(ghost);
+      }
+      function finish(commit) {
+        if (!drag || !drag.moved) {
+          drag = null;
+          return;
+        }
+        suppressCardClick = true;
+        if (commit && ghost) {
+          const order = [];
+          handEl.childNodes.forEach(function (el) {
+            if (el === ghost) order.push(id);
+            else if (el.nodeType === 1 && !el.classList.contains("is-drag-source")) {
+              const card = el.querySelector && el.querySelector("[data-card]");
+              if (card) order.push(card.getAttribute("data-card"));
+            }
+          });
+          handOrder = order;
+          handDeal = view ? view.deal : 0;
+        }
+        drag = null;
+        ghost = null;
+        clearHandFloat();
+        if (commit) paint();
+        setTimeout(function () {
+          suppressCardClick = false;
+        }, 40);
+      }
+      btn.onpointerdown = function (ev) {
+        if (ev.button > 0) return;
+        drag = { x: ev.clientX, y: ev.clientY, moved: false };
+        try {
+          if (btn.setPointerCapture) btn.setPointerCapture(ev.pointerId);
+        } catch (err) {}
+      };
+      btn.onpointermove = function (ev) {
+        if (!drag) return;
+        if (!drag.moved) {
+          if (Math.abs(ev.clientX - drag.x) + Math.abs(ev.clientY - drag.y) < 12) return;
+          drag.moved = true;
+          if (ev.preventDefault) ev.preventDefault();
+          clearHandFloat();
+          document.body.classList.add("is-hand-drag");
+          const rect = btn.getBoundingClientRect();
+          handFloat = btn.cloneNode(true);
+          handFloat.className = "solo-card solo-card-float";
+          handFloat.style.position = "fixed";
+          handFloat.style.left = "0";
+          handFloat.style.top = "0";
+          handFloat.style.width = rect.width + "px";
+          handFloat.style.height = rect.height + "px";
+          document.body.appendChild(handFloat);
+          ghost = document.createElement("div");
+          ghost.className = "solo-fan-slot solo-drop-ghost";
+          ghost.style.width = slot.offsetWidth + "px";
+          ghost.style.height = slot.offsetHeight + "px";
+          slot.classList.add("is-drag-source");
+          handEl.insertBefore(ghost, slot);
+        }
+        moveFloat(ev);
+        placeGhost(ev.clientX);
+      };
+      btn.onpointerup = function () {
+        const moved = drag && drag.moved;
+        finish(!!moved);
+      };
+      btn.onpointercancel = function () {
+        finish(false);
+      };
+    });
+  }
+
   function bindTable() {
+    bindArrange();
     root.querySelectorAll(".solo-card").forEach(function (btn) {
       btn.onclick = function () {
+        if (suppressCardClick) return;
         const id = btn.getAttribute("data-card");
         if (pendingCall && pendingCall.unknown) {
           pendingCall.cardId = id;
@@ -3077,7 +3571,9 @@
             if (token !== tallyId) return;
             root.querySelectorAll('.solo-score[data-seat="' + seat + '"]').forEach(function (row) {
               const cell = row.querySelector(".solo-score-num");
-              if (view.players[seat] && cell) cell.textContent = formatPoints(view.players[seat].points);
+              const player = view.players[seat];
+              if (player && cell) cell.textContent = player.out ? "out" : formatPoints(player.points);
+              if (player && player.out) row.classList.add("solo-out");
               row.classList.add("is-landed");
             });
             if (i === 0) playCue("score");
