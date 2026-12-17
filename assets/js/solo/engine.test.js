@@ -393,10 +393,36 @@ function ids(n) {
   assert.strictEqual(tied.players[4].points, 3);
   const split = playNolo([1, 8, 8, 0, 0, 0, 0]);
   assert.strictEqual(split.players[0].points, 4);
-  assert.strictEqual(split.players[1].points, 9.5);
-  assert.strictEqual(split.players[2].points, 9.5);
+  assert.strictEqual(split.players[1].points, 9);
+  assert.strictEqual(split.players[2].points, 9);
   assert.ok(split.last.scored.indexOf(0) !== -1);
-  assert.ok(split.last.awards[1] === 1.5);
+  assert.ok(split.last.awards[1] === 1);
+})();
+
+(function outPlayersBidClubFrockOrWedding() {
+  const match = E.createMatch(["A", "B", "C", "D"]);
+  match.players[1].points = 26;
+  match.phase = "bid";
+  match.turn = 1;
+  match.hands[1] = ["ah", "kh", "qh", "jh", "th", "9h", "8h", "7h"].map(E.card);
+  assert.deepStrictEqual(E.legalBids(match, 1), ["pass"]);
+  match.contract = "frock";
+  match.hands[1] = ["ac", "kh", "qh", "jh", "th", "9h", "8h", "7h"].map(E.card);
+  const club = E.legalBids(match, 1);
+  assert.ok(club.indexOf("pass") !== -1);
+  assert.ok(club.indexOf("club-frock") !== -1);
+  assert.ok(club.indexOf("solo") === -1);
+  assert.ok(club.indexOf("grando") === -1);
+  assert.ok(club.indexOf("frock") === -1);
+  match.contract = null;
+  match.hands[1] = ["qc", "qs", "ah", "kh", "qh", "jh", "th", "9h"].map(E.card);
+  assert.deepStrictEqual(E.legalBids(match, 1), ["wedding"]);
+  match.contract = "solo";
+  const forced = E.legalBids(match, 1);
+  assert.ok(forced.indexOf("grando") === -1);
+  assert.ok(forced.indexOf("updibuck") === -1);
+  assert.ok(forced.indexOf("solo-du") === -1);
+  assert.deepStrictEqual(forced, ["pass"]);
 })();
 
 console.log("solo engine tests passed");

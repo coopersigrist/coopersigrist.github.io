@@ -297,11 +297,19 @@
     if (current < BID_RANK.grando) bids.push("grando");
     if (current < BID_RANK["solo-du"]) bids.push("solo-du");
     if (current < BID_RANK["grando-du"]) bids.push("grando-du");
-    if (queens)
-      return bids.filter(function (b) {
-        return b !== "pass" && b !== "frock" && b !== "nolo" && b !== "club-frock";
+    let result = queens
+      ? bids.filter(function (b) {
+          return b !== "pass" && b !== "frock" && b !== "nolo" && b !== "club-frock";
+        })
+      : bids;
+    const player = match.players[seat];
+    if (player && player.points >= 26) {
+      result = result.filter(function (b) {
+        return b === "club-frock" || b === "wedding";
       });
-    return bids;
+      if (!result.length || !queens) result.unshift("pass");
+    }
+    return result;
   }
 
   function isCalledCard(c, call) {
@@ -405,7 +413,7 @@
       groups.forEach(function (g) {
         if (shares <= 0) return;
         const take = Math.min(shares, g.seats.length);
-        const each = Math.round((take / g.seats.length) * pts * 100) / 100;
+        const each = Math.floor((take * pts) / g.seats.length);
         g.seats.forEach(function (seat) {
           awards[seat] = each;
         });
@@ -435,7 +443,7 @@
       const add = win[i] ? pts : !active[i] ? dealers[i] || 0 : 0;
       if (!add) return;
       if (win[i]) p.points += add;
-      else p.points = Math.min(25, Math.round((p.points + add) * 1000) / 1000);
+      else p.points = Math.min(25, Math.floor(p.points + add + 1e-9));
       given[i] = add;
     });
     return given;
