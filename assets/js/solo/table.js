@@ -143,8 +143,29 @@
   if (!SPEED[botSpeed]) botSpeed = "normal";
   let jazzVolume = Number(localStorage.getItem("solo-jazz"));
   if (!isFinite(jazzVolume)) jazzVolume = 30;
+  const MIX_ROWS = [
+    ["piano", "Piano", 100],
+    ["bass", "Bass", 100],
+    ["hats", "Hats", 100],
+    ["ride", "Ride", 100],
+    ["horn", "Horn", 100],
+    ["bells", "Bells", 100],
+    ["pluck", "Pluck", 100],
+    ["strings", "Strings", 55],
+  ];
+  let mix = loadMix();
+  const PLAY_MODES = ["soft", "steady", "bombastic", "off"];
+  const MODE_LABEL = { soft: "Soft", steady: "Steady", bombastic: "Bombastic", off: "Off" };
+  let modes = loadModes();
+  let musicOpen = false;
+  let musicSeq = 0;
+  let musicHeard = 0;
   let nonny = localStorage.getItem("solo-nonny") === "on";
   let assist = localStorage.getItem("solo-assist") !== "off";
+  let autosort = localStorage.getItem("solo-autosort");
+  if (autosort == null) autosort = assist;
+  else autosort = autosort !== "off";
+  const CHAT_COLORS = ["#5eecc8", "#ff6d4d", "#ffe14a", "#7ad7ff", "#e2b6ff", "#ffb088", "#c6f26d", "#f3b6d0"];
   let historyOpen = localStorage.getItem("solo-history") !== "off";
   let chatOpen = false;
   let tauntTimer = null;
@@ -393,7 +414,54 @@
     return 440 * Math.pow(2, (n - 69) / 12);
   }
 
+  function loadMix() {
+    let saved = {};
+    try {
+      saved = JSON.parse(localStorage.getItem("solo-mix") || "{}") || {};
+    } catch (err) {
+      saved = {};
+    }
+    const out = {};
+    MIX_ROWS.forEach(function (row) {
+      const n = Number(saved[row[0]]);
+      out[row[0]] = isFinite(n) ? Math.max(0, Math.min(100, n)) : row[2];
+    });
+    return out;
+  }
+
+  function saveMix() {
+    try {
+      localStorage.setItem("solo-mix", JSON.stringify(mix));
+    } catch (err) {}
+  }
+
+  function loadModes() {
+    let saved = {};
+    try {
+      saved = JSON.parse(localStorage.getItem("solo-modes") || "{}") || {};
+    } catch (err) {
+      saved = {};
+    }
+    const out = {};
+    MIX_ROWS.forEach(function (row) {
+      out[row[0]] = PLAY_MODES.indexOf(saved[row[0]]) >= 0 ? saved[row[0]] : "steady";
+    });
+    return out;
+  }
+
+  function saveModes() {
+    try {
+      localStorage.setItem("solo-modes", JSON.stringify(modes));
+    } catch (err) {}
+  }
+
+  function bus(inst) {
+    return jazz && jazz.bus ? jazz.bus[inst] : null;
+  }
+
   function pianoNote(note, when, vel) {
+    const dest = bus("piano");
+    if (!dest) return;
     const freq = midi(note);
     const weight = [1, 0.28, 0.13, 0.07, 0.035, 0.018];
     for (let n = 1; n <= weight.length; n++) {
@@ -408,7 +476,7 @@
       g.gain.exponentialRampToValueAtTime(Math.max(0.0001, peak * 0.32), when + 0.1);
       g.gain.exponentialRampToValueAtTime(0.0001, when + decay);
       o.connect(g);
-      g.connect(jazz.master);
+      g.connect(dest);
       o.start(when);
       o.stop(when + decay + 0.04);
     }
@@ -425,7 +493,7 @@
     hammer.gain.value = vel * 0.22;
     src.connect(filter);
     filter.connect(hammer);
-    hammer.connect(jazz.master);
+    hammer.connect(dest);
     src.start(when);
   }
 
@@ -434,7 +502,14 @@
     const master = audioCtx.createGain();
     master.gain.value = 0;
     master.connect(audioCtx.destination);
-    jazz = { master: master, timer: null, chord: 0 };
+    const lanes = {};
+    MIX_ROWS.forEach(function (row) {
+      const gain = audioCtx.createGain();
+      gain.gain.value = 0;
+      gain.connect(master);
+      lanes[row[0]] = gain;
+    });
+    jazz = { master: master, bus: lanes, timer: null, chord: 0 };
     return jazz;
   }
 
@@ -442,6 +517,11 @@
     if (!jazz || !audioCtx) return;
     const level = soundOn ? (jazzVolume / 100) * 0.7 : 0;
     jazz.master.gain.setTargetAtTime(level, audioCtx.currentTime, 0.12);
+    MIX_ROWS.forEach(function (row) {
+      const lane = jazz.bus[row[0]];
+      if (!lane) return;
+      lane.gain.setTargetAtTime((mix[row[0]] || 0) / 100, audioCtx.currentTime, 0.08);
+    });
   }
 
   function schedulePiano(sec) {
@@ -467,12 +547,13 @@
   }
 
   function chime(freq, when, vel) {
-    busNote("sine", freq, when, vel, 0.85);
-    busNote("triangle", freq * 2.01, when, vel * 0.22, 0.55);
+    busNote("bells", "sine", freq, when, vel, 0.85);
+    busNote("bells", "triangle", freq * 2.01, when, vel * 0.22, 0.55);
   }
 
-  function busNote(type, freq, when, vel, decay) {
-    if (!jazz || !audioCtx) return;
+  function busNote(inst, type, freq, when, vel, decay) {
+    const dest = bus(inst);
+    if (!dest || !audioCtx) return;
     const o = audioCtx.createOscillator();
     const g = audioCtx.createGain();
     o.type = type;
@@ -482,18 +563,19 @@
     g.gain.exponentialRampToValueAtTime(peak, when + 0.018);
     g.gain.exponentialRampToValueAtTime(0.0001, when + decay);
     o.connect(g);
-    g.connect(jazz.master);
+    g.connect(dest);
     o.start(when);
     o.stop(when + decay + 0.03);
   }
 
   function bassNote(note, when, vel) {
-    busNote("triangle", midi(note), when, vel, 0.4);
-    busNote("sine", midi(note) * 0.5, when, vel * 0.4, 0.34);
+    busNote("bass", "triangle", midi(note), when, vel, 0.4);
+    busNote("bass", "sine", midi(note) * 0.5, when, vel * 0.4, 0.34);
   }
 
-  function shaker(when, vel) {
-    if (!jazz || !audioCtx) return;
+  function shaker(inst, when, vel) {
+    const dest = bus(inst);
+    if (!dest || !audioCtx) return;
     const len = Math.floor(audioCtx.sampleRate * 0.055);
     const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
     const data = buf.getChannelData(0);
@@ -502,23 +584,24 @@
     src.buffer = buf;
     const filter = audioCtx.createBiquadFilter();
     filter.type = "bandpass";
-    filter.frequency.value = 6200;
+    filter.frequency.value = inst === "ride" ? 4800 : 6200;
     filter.Q.value = 0.7;
     const g = audioCtx.createGain();
     g.gain.value = vel;
     src.connect(filter);
     filter.connect(g);
-    g.connect(jazz.master);
+    g.connect(dest);
     src.start(when);
   }
 
   function ride(when, vel) {
-    busNote("triangle", 1480, when, vel * 0.4, 0.16);
-    shaker(when, vel * 0.3);
+    busNote("ride", "triangle", 1480, when, vel * 0.4, 0.16);
+    shaker("ride", when, vel * 0.3);
   }
 
   function hornStab(note, when, vel) {
-    if (!jazz || !audioCtx) return;
+    const dest = bus("horn");
+    if (!dest || !audioCtx) return;
     const o = audioCtx.createOscillator();
     const over = audioCtx.createOscillator();
     const g = audioCtx.createGain();
@@ -537,30 +620,39 @@
     o.connect(filter);
     over.connect(filter);
     filter.connect(g);
-    g.connect(jazz.master);
+    g.connect(dest);
     o.start(when);
     over.start(when);
     o.stop(when + 0.46);
     over.stop(when + 0.46);
   }
 
-  function jazzTick() {
-    if (!jazz || !audioCtx) return;
-    if (!soundOn || jazzVolume <= 0) return schedulePiano(1.6);
-    const now = audioCtx.currentTime + 0.04;
+  function stringPad(note, when, vel) {
+    busNote("strings", "sawtooth", midi(note), when, vel * 0.22, 1.15);
+    busNote("strings", "sine", midi(note), when, vel * 0.45, 1.25);
+  }
+
+  function musicDriver() {
+    if (!code) return true;
+    return !!isHost;
+  }
+
+  function planTick() {
     const style = musicStyle();
     const roll = Math.random();
-    if (roll < style.rest) return schedulePiano(style.gap + Math.random() * style.spread);
+    if (roll < style.rest) return { events: [], wait: style.gap + Math.random() * style.spread };
     const chord = VOICINGS[jazz.chord % VOICINGS.length].map(function (n) {
       return style.low ? n - 5 : style.odd ? n + 1 : n;
     });
+    const events = [];
     if (roll < style.rest + 0.24) {
       const note = chord[Math.floor(Math.random() * chord.length)] + (Math.random() < 0.25 ? 12 : 0);
-      if (style.bell) chime(midi(note + 12), now, 0.02);
-      else if (style.pluck) busNote("triangle", midi(note), now, 0.03, 0.22);
-      else pianoNote(note, now, 0.028);
-      if (style.hat) shaker(now, 0.01);
-      return schedulePiano(style.gap * 0.65 + Math.random() * 0.8);
+      if (style.bell) events.push({ inst: "bells", note: note + 12, t: 0, vel: 0.02 });
+      else if (style.pluck) events.push({ inst: "pluck", note: note, t: 0, vel: 0.03, decay: 0.22 });
+      else events.push({ inst: "piano", note: note, t: 0, vel: 0.028 });
+      if (style.hat) events.push({ inst: "hats", t: 0, vel: 0.01 });
+      events.push({ inst: "strings", note: note, t: 0, vel: 0.014 });
+      return { events: events, wait: style.gap * 0.65 + Math.random() * 0.8 };
     }
     jazz.chord += 1;
     chord
@@ -573,18 +665,101 @@
         return a - b;
       })
       .forEach(function (n, i) {
-        const when = now + i * 0.045;
-        if (style.bell) chime(midi(n + 12), when, 0.018);
-        else if (style.pluck) busNote("triangle", midi(n + 12), when, 0.026, 0.28);
-        else pianoNote(n, when, 0.024);
+        const t = i * 0.045;
+        if (style.bell) events.push({ inst: "bells", note: n + 12, t: t, vel: 0.018 });
+        else if (style.pluck) events.push({ inst: "pluck", note: n + 12, t: t, vel: 0.026, decay: 0.28 });
+        else events.push({ inst: "piano", note: n, t: t, vel: 0.024 });
       });
-    if (style.bass) bassNote(chord[0] - 12, now, style.ride ? 0.04 : 0.03);
+    if (style.bass) events.push({ inst: "bass", note: chord[0] - 12, t: 0, vel: style.ride ? 0.04 : 0.03 });
     if (style.hat) {
-      for (let i = 0; i < style.hat; i++) shaker(now + i * 0.22, 0.009 + style.hat * 0.002);
+      for (let i = 0; i < style.hat; i++) events.push({ inst: "hats", t: i * 0.22, vel: 0.009 + style.hat * 0.002 });
     }
-    if (style.ride) ride(now + 0.18, 0.014);
-    if (style.horn && Math.random() < style.horn) hornStab(chord[chord.length - 1], now + 0.05, 0.012);
-    schedulePiano(style.gap + Math.random() * style.spread);
+    if (style.ride) events.push({ inst: "ride", t: 0.18, vel: 0.014 });
+    if (style.horn && Math.random() < style.horn) events.push({ inst: "horn", note: chord[chord.length - 1], t: 0.05, vel: 0.012 });
+    events.push({ inst: "strings", note: chord[0], t: 0.02, vel: 0.016 });
+    return { events: events, wait: style.gap + Math.random() * style.spread };
+  }
+
+  function voiceInst(inst, note, when, vel, mode, decay) {
+    const soft = mode === "soft";
+    if (inst === "piano") {
+      if (soft) busNote("piano", "sine", midi(note), when, vel, 1.35);
+      else pianoNote(note, when, vel);
+    } else if (inst === "bass") {
+      if (soft) busNote("bass", "sine", midi(note), when, vel, 0.7);
+      else bassNote(note, when, vel);
+    } else if (inst === "hats") shaker("hats", when, vel);
+    else if (inst === "ride") {
+      if (soft) busNote("ride", "sine", 740, when, vel, 0.28);
+      else ride(when, vel);
+    } else if (inst === "horn") {
+      if (soft) busNote("horn", "sine", midi(note), when, vel, 0.6);
+      else hornStab(note, when, vel);
+    } else if (inst === "bells") {
+      if (soft) busNote("bells", "sine", midi(note), when, vel, 1.15);
+      else chime(midi(note), when, vel);
+    } else if (inst === "pluck") busNote("pluck", soft ? "sine" : "triangle", midi(note), when, vel, soft ? 0.5 : decay || 0.24);
+    else if (inst === "strings") {
+      if (soft) busNote("strings", "sine", midi(note), when, vel, 1.7);
+      else stringPad(note, when, vel);
+    }
+  }
+
+  function playPlan(plan) {
+    if (!jazz || !audioCtx || !plan) return;
+    const now = audioCtx.currentTime + 0.04;
+    (plan.events || []).forEach(function (ev) {
+      const mode = modes[ev.inst] || "steady";
+      if (mode === "off") return;
+      if (mode === "soft" && (ev.t || 0) > 0.09) return;
+      const when = now + (ev.t || 0);
+      const vel = ev.vel || 0.02;
+      const note = ev.note == null ? null : ev.note + (mode === "soft" ? -12 : 0);
+      voiceInst(ev.inst, note, when, vel, mode, ev.decay);
+      if (mode === "bombastic") {
+        if (note != null) voiceInst(ev.inst, note + 12, when + 0.05, vel, "bombastic", ev.decay);
+        else voiceInst(ev.inst, null, when + 0.1, vel, "bombastic");
+      }
+    });
+  }
+
+  function publishMusic(events) {
+    if (!events || !events.length || !isHost || !match) return;
+    let remote = false;
+    (match.players || []).forEach(function (p) {
+      if (p && p.pid && !p.bot && p.pid !== pid) remote = true;
+    });
+    if (!remote) return;
+    const msg = { kind: "music", seq: ++musicSeq, events: events };
+    stamp(msg);
+    const text = JSON.stringify(msg);
+    Object.keys(peers).forEach(function (id) {
+      const peer = peers[id];
+      if (!peer.open || !peer.dc) return;
+      try {
+        peer.dc.send(text);
+      } catch (err) {
+        peer.open = false;
+      }
+    });
+    if (bc) {
+      try {
+        bc.postMessage(msg);
+      } catch (err) {}
+    }
+    if (relayStillNeeded() && mqttClient && relayOn) {
+      try {
+        mqttClient.publish(topic(), text);
+      } catch (err) {}
+    }
+  }
+
+  function jazzTick() {
+    if (!jazz || !audioCtx || !musicDriver()) return;
+    const plan = planTick();
+    playPlan(plan);
+    publishMusic(plan.events);
+    schedulePiano(plan.wait);
   }
 
   function startJazz() {
@@ -592,6 +767,13 @@
     const bed = ensureJazz();
     if (!bed) return;
     applyJazzGain();
+    if (!musicDriver()) {
+      if (bed.timer) {
+        clearTimeout(bed.timer);
+        bed.timer = null;
+      }
+      return;
+    }
     if (bed.timer) return;
     schedulePiano(0.9);
   }
@@ -601,7 +783,7 @@
     const fresh = !jazz || !jazz.timer;
     const suspended = !audioCtx || audioCtx.state === "suspended";
     startJazz();
-    if (!audioCtx) return;
+    if (!audioCtx || !musicDriver()) return;
     const greet = function () {
       applyJazzGain();
       if (!(fresh || suspended)) return;
@@ -821,6 +1003,7 @@
     if (msg.kind === "crown" && msg.to === pid) return onCrown(msg);
     if (msg.kind === "close") return onClose(msg);
     if (msg.kind === "chat") return onChat(msg);
+    if (msg.kind === "music") return onMusic(msg);
     if (msg.kind === "toast" && msg.to === pid) note(msg.error);
   }
 
@@ -922,6 +1105,18 @@
     }
     else match.players[seat].away = true;
     broadcast();
+  }
+
+  function onMusic(msg) {
+    if (!msg || isHost) return;
+    const seq = Number(msg.seq) || 0;
+    if (seq && seq <= musicHeard) return;
+    if (seq) musicHeard = seq;
+    if (!soundOn) return;
+    const bed = ensureJazz();
+    if (!bed) return;
+    applyJazzGain();
+    playPlan({ events: msg.events || [] });
   }
 
   function onState(msg) {
@@ -1027,35 +1222,44 @@
   }
 
   function weddingBells() {
+    if (!ensureAudio()) return;
     const now = audioCtx.currentTime;
-    chipBell(988, now, 0.42, 0.04);
-    chipBell(1318, now + 0.14, 0.36, 0.034);
-    chipBell(1568, now + 0.28, 0.4, 0.03);
+    [523, 659, 784].forEach(function (freq, i) {
+      const t = now + i * 0.16;
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = "sine";
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.01, t + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+      o.connect(g);
+      g.connect(audioCtx.destination);
+      o.start(t);
+      o.stop(t + 0.75);
+    });
   }
 
   function gruntBid(notes) {
     if (!ensureAudio()) return;
     const now = audioCtx.currentTime;
     notes.forEach(function (freq, i) {
-      const t = now + i * 0.15;
+      const t = now + i * 0.16;
       const o = audioCtx.createOscillator();
       const g = audioCtx.createGain();
       const filter = audioCtx.createBiquadFilter();
-      o.type = "sawtooth";
-      o.frequency.setValueAtTime(freq, t);
-      o.frequency.exponentialRampToValueAtTime(Math.max(55, freq * 0.68), t + 0.12);
-      filter.type = "bandpass";
-      filter.frequency.setValueAtTime(420, t);
-      filter.frequency.exponentialRampToValueAtTime(780, t + 0.05);
-      filter.Q.value = 4;
+      o.type = "sine";
+      o.frequency.value = freq * 0.5;
+      filter.type = "lowpass";
+      filter.frequency.value = 880;
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.038, t + 0.018);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
+      g.gain.exponentialRampToValueAtTime(0.011, t + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.34);
       o.connect(filter);
       filter.connect(g);
       g.connect(audioCtx.destination);
       o.start(t);
-      o.stop(t + 0.15);
+      o.stop(t + 0.38);
     });
   }
 
@@ -1705,28 +1909,91 @@
     );
   }
 
+  function switchHtml(id, checked, text) {
+    return (
+      '<label class="solo-switch"><input id="' +
+      id +
+      '" type="checkbox"' +
+      (checked ? " checked" : "") +
+      '><span class="solo-switch-ui" aria-hidden="true"></span><span>' +
+      text +
+      "</span></label>"
+    );
+  }
+
+  function sliderHtml(id, label, value, mixId) {
+    return (
+      '<label class="solo-mix"><span>' +
+      esc(label) +
+      '</span><input class="solo-slider" id="' +
+      id +
+      '"' +
+      (mixId ? ' data-mix="' + mixId + '"' : "") +
+      ' type="range" min="0" max="100" value="' +
+      value +
+      '" style="--pct:' +
+      value +
+      '%"></label>'
+    );
+  }
+
+  function musicRow(row) {
+    const id = row[0];
+    const mode = modes[id] || "steady";
+    return (
+      '<div class="solo-mix-row"><span class="solo-mix-name">' +
+      esc(row[1]) +
+      '</span><div class="solo-mode"><button type="button" class="solo-mode-btn" data-mode="' +
+      id +
+      '" data-dir="-1" aria-label="Previous ' +
+      esc(row[1]) +
+      ' mode">‹</button><span class="solo-mode-name" data-mode-name="' +
+      id +
+      '">' +
+      esc(MODE_LABEL[mode] || "Steady") +
+      '</span><button type="button" class="solo-mode-btn" data-mode="' +
+      id +
+      '" data-dir="1" aria-label="Next ' +
+      esc(row[1]) +
+      ' mode">›</button></div>' +
+      sliderHtml("solo-mix-" + id, "", mix[id], id).replace("<span></span>", "") +
+      "</div>"
+    );
+  }
+
+  function musicButton() {
+    if (nonny) return "";
+    return (
+      '<div class="solo-menu solo-music-menu"><button type="button" class="solo-speaker" id="solo-music" aria-label="Music mix" aria-expanded="' +
+      (musicOpen ? "true" : "false") +
+      '"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M9 17.8a2.4 2.4 0 1 1-1.7-2.3V6.4l11-2v9.2a2.4 2.4 0 1 1-1.7-2.3V6.7L9 8.1v9.7z"/></svg></button><div class="solo-options-panel solo-music-panel" id="solo-music-panel"' +
+      (musicOpen ? "" : " hidden") +
+      ">" +
+      MIX_ROWS.map(musicRow).join("") +
+      "</div></div>"
+    );
+  }
+
   function optionsBlock() {
     return (
       '<div class="solo-menu"><button type="button" class="solo-btn" id="solo-options">Options</button>' +
       '<div class="solo-options-panel" id="solo-options-panel"' +
       (optionsOpen ? "" : " hidden") +
-      '><label>Practice speed<select id="solo-speed">' +
-      ["fast", "normal", "slow"]
-        .map(function (id) {
-          const name = id === "fast" ? "Fast" : id === "slow" ? "Slow" : "Normal";
-          return '<option value="' + id + '"' + (botSpeed === id ? " selected" : "") + ">" + name + "</option>";
-        })
-        .join("") +
-      '</select></label><label>Piano<input id="solo-jazz" type="range" min="0" max="100" value="' +
-      jazzVolume +
-      '"></label><label class="solo-check"><input id="solo-nonny" type="checkbox"' +
-      (nonny ? " checked" : "") +
-      '> Nonny mode</label><label class="solo-check"><input id="solo-assist" type="checkbox"' +
-      (assist ? " checked" : "") +
-      "> Assist mode</label>" +
+      ">" +
       (isHost
-        ? '<label>Name length<input id="solo-name-limit" type="number" min="4" max="24" value="' + nameCap() + '"></label>'
+        ? '<label class="solo-field">Bot speed<select class="solo-select" id="solo-speed">' +
+          ["fast", "normal", "slow"]
+            .map(function (id) {
+              const name = id === "fast" ? "Fast" : id === "slow" ? "Slow" : "Normal";
+              return '<option value="' + id + '"' + (botSpeed === id ? " selected" : "") + ">" + name + "</option>";
+            })
+            .join("") +
+          "</select></label>"
         : "") +
+      sliderHtml("solo-jazz", "Music volume", jazzVolume, "") +
+      switchHtml("solo-nonny", nonny, "Nonny mode") +
+      switchHtml("solo-assist", assist, "Assist mode") +
+      switchHtml("solo-autosort", autosort, "Autosort") +
       (codeVisible()
         ? '<p class="solo-tablecode">Table <b>' +
           esc(code.toUpperCase()) +
@@ -1854,7 +2121,7 @@
       handOrder = [];
       return [];
     }
-    if (assist) return sorted(hand);
+    if (autosort) return sorted(hand);
     const deal = view ? view.deal : 0;
     if (handDeal !== deal) {
       handDeal = deal;
@@ -1892,7 +2159,7 @@
   }
 
   function reorderHand(fromId, beforeId) {
-    if (assist || !fromId || fromId === beforeId) return;
+    if (autosort || !fromId || fromId === beforeId) return;
     const next = handOrder.filter(function (id) {
       return id !== fromId;
     });
@@ -1930,6 +2197,7 @@
       homeLink() +
       '<div class="solo-screen-tools">' +
       speakerButton() +
+      musicButton() +
       "</div>" +
       '<div class="solo-gate-stage">' +
       titleHtml() +
@@ -1942,6 +2210,7 @@
       "</div></div></div>";
     const sound = root.querySelector("#solo-sound");
     if (sound) sound.onclick = toggleSound;
+    bindMusic();
     const pickHost = root.querySelector("#solo-pick-host");
     const pickJoin = root.querySelector("#solo-pick-join");
     if (pickHost)
@@ -2201,7 +2470,22 @@
     else send({ kind: "chat", text: clean });
   }
 
+  function prefersNonny(name) {
+    const n = String(name || "").trim().toLowerCase();
+    return n === "nonny" || n === "n" || n === "mary les vogel";
+  }
+
+  function applyNameNonny(name) {
+    if (localStorage.getItem("solo-nonny") != null) return;
+    if (!prefersNonny(name)) return;
+    nonny = true;
+    try {
+      localStorage.setItem("solo-nonny", "on");
+    } catch (err) {}
+  }
+
   function openTable(name, next, host) {
+    applyNameNonny(name);
     myName = name.slice(0, 18);
     code = next;
     isHost = host;
@@ -2252,13 +2536,11 @@
     return (
       '<div class="solo-gear-panel" id="solo-gear-panel"' +
       (lobbyGear ? "" : " hidden") +
-      '><label><input type="checkbox" id="set-face"' +
-      (settings.faceUp ? " checked" : "") +
-      '> Cards face up</label><label><input type="checkbox" id="set-dealer"' +
-      (settings.randomDealer ? " checked" : "") +
-      '> Random dealer</label><label><input type="checkbox" id="set-code"' +
-      (settings.showCode !== false ? " checked" : "") +
-      "> Show code to all players</label><label>Name length<input id=\"set-length\" type=\"number\" min=\"4\" max=\"24\" value=\"" +
+      ">" +
+      switchHtml("set-face", settings.faceUp, "Cards face up") +
+      switchHtml("set-dealer", settings.randomDealer, "Random dealer") +
+      switchHtml("set-code", settings.showCode !== false, "Show code to all players") +
+      '<label class="solo-field">Name length<input class="solo-num" id="set-length" type="number" min="4" max="24" value="' +
       nameCap(settings) +
       '"></label></div>'
     );
@@ -2274,6 +2556,7 @@
       homeLink() +
       '<div class="solo-screen-tools">' +
       speakerButton() +
+      musicButton() +
       optionsBlock() +
       (wantFill ? "" : '<button type="button" class="solo-btn" id="solo-fill">Fill page</button>') +
       '<button type="button" class="solo-btn" id="solo-leave">Leave</button></div>' +
@@ -2408,7 +2691,7 @@
     let level = "";
     if (p.bot && isHost && view.phase === "lobby") {
       level =
-        '<select data-bot="' +
+        '<select class="solo-select" data-bot="' +
         i +
         '">' +
         ["easy", "fair", "sigrist"]
@@ -2693,6 +2976,57 @@
     broadcast();
   }
 
+  function bindMusic() {
+    const musicBtn = root.querySelector("#solo-music");
+    if (musicBtn)
+      musicBtn.onclick = function () {
+        musicOpen = !musicOpen;
+        if (musicOpen) optionsOpen = false;
+        const panel = root.querySelector("#solo-music-panel");
+        const optionsPanel = root.querySelector("#solo-options-panel");
+        if (panel) panel.hidden = !musicOpen;
+        if (optionsPanel) optionsPanel.hidden = !optionsOpen;
+        musicBtn.setAttribute("aria-expanded", musicOpen ? "true" : "false");
+      };
+    root.querySelectorAll("[data-mix]").forEach(function (el) {
+      el.oninput = function () {
+        const id = el.getAttribute("data-mix");
+        mix[id] = Number(el.value);
+        el.style.setProperty("--pct", mix[id] + "%");
+        saveMix();
+        applyJazzGain();
+      };
+    });
+    root.querySelectorAll("[data-mode]").forEach(function (btn) {
+      btn.onclick = function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const id = btn.getAttribute("data-mode");
+        const dir = Number(btn.getAttribute("data-dir")) || 1;
+        let at = PLAY_MODES.indexOf(modes[id] || "steady");
+        if (at < 0) at = 1;
+        at = (at + dir + PLAY_MODES.length) % PLAY_MODES.length;
+        modes[id] = PLAY_MODES[at];
+        saveModes();
+        const label = root.querySelector('[data-mode-name="' + id + '"]');
+        if (label) label.textContent = MODE_LABEL[modes[id]];
+      };
+    });
+  }
+
+  function closePopovers() {
+    if (!optionsOpen && !musicOpen && !lobbyGear) return;
+    optionsOpen = false;
+    musicOpen = false;
+    lobbyGear = false;
+    ["#solo-options-panel", "#solo-music-panel", "#solo-gear-panel"].forEach(function (sel) {
+      const panel = root.querySelector(sel);
+      if (panel) panel.hidden = true;
+    });
+    const musicBtn = root.querySelector("#solo-music");
+    if (musicBtn) musicBtn.setAttribute("aria-expanded", "false");
+  }
+
   function bindChrome() {
     const copy = root.querySelector("#solo-copy");
     const sound = root.querySelector("#solo-sound");
@@ -2702,7 +3036,7 @@
     const jazzInput = root.querySelector("#solo-jazz");
     const nonnyInput = root.querySelector("#solo-nonny");
     const assistInput = root.querySelector("#solo-assist");
-    const nameLimitInput = root.querySelector("#solo-name-limit");
+    const autoInput = root.querySelector("#solo-autosort");
     const fill = root.querySelector("#solo-fill");
     if (copy)
       copy.onclick = function () {
@@ -2714,9 +3048,13 @@
     if (options)
       options.onclick = function () {
         optionsOpen = !optionsOpen;
+        if (optionsOpen) musicOpen = false;
         const panel = root.querySelector("#solo-options-panel");
+        const musicPanel = root.querySelector("#solo-music-panel");
         if (panel) panel.hidden = !optionsOpen;
+        if (musicPanel) musicPanel.hidden = !musicOpen;
       };
+    bindMusic();
     if (speed)
       speed.onchange = function () {
         botSpeed = speed.value;
@@ -2725,9 +3063,10 @@
     if (jazzInput)
       jazzInput.oninput = function () {
         jazzVolume = Number(jazzInput.value);
+        jazzInput.style.setProperty("--pct", jazzVolume + "%");
         localStorage.setItem("solo-jazz", String(jazzVolume));
-        if (soundOn) pokeJazz();
-        else applyJazzGain();
+        applyJazzGain();
+        if (soundOn) startJazz();
       };
     if (nonnyInput)
       nonnyInput.onchange = function () {
@@ -2738,25 +3077,23 @@
       };
     if (assistInput)
       assistInput.onchange = function () {
-        const next = assistInput.checked;
-        if (assist && !next) {
+        assist = assistInput.checked;
+        localStorage.setItem("solo-assist", assist ? "on" : "off");
+        paint();
+      };
+    if (autoInput)
+      autoInput.onchange = function () {
+        const next = autoInput.checked;
+        if (autosort && !next) {
           const raw = (view && view.hands && mySeat >= 0 && view.hands[mySeat]) || myHand || [];
           handOrder = sorted(raw).map(function (c) {
             return c.id;
           });
           handDeal = view ? view.deal : 0;
         }
-        assist = next;
-        localStorage.setItem("solo-assist", assist ? "on" : "off");
+        autosort = next;
+        localStorage.setItem("solo-autosort", autosort ? "on" : "off");
         paint();
-      };
-    if (nameLimitInput)
-      nameLimitInput.onchange = function () {
-        if (!match || !isHost) return;
-        if (!match.settings) match.settings = { faceUp: false, randomDealer: true, showCode: true, nameLimit: 15 };
-        match.settings.nameLimit = nameCap({ nameLimit: nameLimitInput.value });
-        saveTableSettings(match.settings);
-        broadcast();
       };
     if (fill)
       fill.onclick = function () {
@@ -2862,13 +3199,29 @@
     let c = 0;
     for (let i = 0; i <= log.length; i++) {
       while (c < chat.length && (chat[c].at || 0) === i) {
-        out.push('<li class="solo-chatline"><b>' + esc(chat[c].name) + ":</b> " + esc(chat[c].text) + "</li>");
+        out.push(
+          '<li class="solo-chatline" style="color:' +
+            playerColor(chat[c].name) +
+            '"><b>' +
+            esc(chat[c].name) +
+            ":</b> " +
+            esc(chat[c].text) +
+            "</li>"
+        );
         c += 1;
       }
       if (i < log.length) out.push('<li class="solo-event">' + esc(log[i]) + "</li>");
     }
     while (c < chat.length) {
-      out.push('<li class="solo-chatline"><b>' + esc(chat[c].name) + ":</b> " + esc(chat[c].text) + "</li>");
+      out.push(
+        '<li class="solo-chatline" style="color:' +
+          playerColor(chat[c].name) +
+          '"><b>' +
+          esc(chat[c].name) +
+          ":</b> " +
+          esc(chat[c].text) +
+          "</li>"
+      );
       c += 1;
     }
     return out.join("");
@@ -3082,6 +3435,7 @@
           (updi && seat !== mySeat ? " is-updibuck" : "") +
           '"><div class="solo-who">' +
           tauntHtml(seat) +
+          '<div class="solo-nameblock">' +
           sayHtml(seat) +
           '<div class="solo-seat-name' +
           (view.turn === seat ? " solo-live" : "") +
@@ -3089,8 +3443,8 @@
           '">' +
           esc(displayName(p.name)) +
           hostSuffix(p) +
-          (view.dealer === seat ? dealerPip((view.deal || 0) + ":" + seat, false) : "") +
-          "</div>" +
+          (view.dealer === seat ? dealerPip((view.deal || 0) + ":" + seat, true) : "") +
+          "</div></div>" +
           stacksHtml((view.tricks && view.tricks[seat]) || 0) +
           "</div>" +
           backs +
@@ -3109,6 +3463,7 @@
       (chatOpen ? " is-chat-open" : "") +
       '"><div class="solo-screen-tools">' +
       speakerButton() +
+      musicButton() +
       optionsBlock() +
       '<button type="button" class="solo-btn solo-chat-open" id="solo-chat-open">Chat</button>' +
       (wantFill ? "" : '<button type="button" class="solo-btn" id="solo-fill">Fill page</button>') +
@@ -3130,7 +3485,7 @@
       "</div>" +
       leaveDialog() +
       '<div class="solo-bottom"><div class="solo-playfield"><div class="solo-hand' +
-      (updi && mySeat >= 0 ? " is-piles" : !assist ? " is-arranged" : "") +
+      (updi && mySeat >= 0 ? " is-piles" : !autosort ? " is-arranged" : "") +
       '">' +
       (updi && mySeat >= 0
         ? suitPiles(hand, true, legal)
@@ -3176,7 +3531,7 @@
   }
 
   function bindArrange() {
-    if (assist) return;
+    if (autosort) return;
     const handEl = root.querySelector(".solo-hand.is-arranged");
     if (!handEl) return;
     clearHandFloat();
@@ -3477,7 +3832,10 @@
   }
 
   function banner() {
-    if (view.phase === "misdeal") return '<div class="solo-banner"><strong>Misdeal.</strong><p>Have a look, then deal again.</p></div>';
+    if (view.phase === "misdeal") {
+      if (isHost) return "";
+      return '<div class="solo-banner"><strong>Misdeal.</strong><p>Have a look. The host will deal the next hand.</p></div>';
+    }
     if ((view.phase === "scored" || view.phase === "done") && view.last && E.BID_INFO[view.last.contract]) {
       const info = E.BID_INFO[view.last.contract];
       const bidderSeat = view.last.bidder != null ? view.last.bidder : view.bidder;
@@ -3641,7 +3999,7 @@
     }
     if (view.phase === "go-through")
       return '<button type="button" class="solo-btn" id="solo-stop">Stop</button><button type="button" class="solo-btn solo-btn-solid" id="solo-through">Go through +2</button>';
-    if (view.phase === "misdeal" && isHost) return '<button type="button" class="solo-btn solo-btn-solid" id="solo-again">Deal again</button>';
+    if (view.phase === "misdeal" && isHost) return '<button type="button" class="solo-btn solo-btn-solid" id="solo-again">Next hand</button>';
     return "";
   }
 
@@ -3795,6 +4153,28 @@
     next.onclick = toggleSound;
   }
 
+  function playerColor(name) {
+    const players = (view && view.players) || (match && match.players) || [];
+    let seat = -1;
+    for (let i = 0; i < players.length; i++) {
+      if (players[i] && players[i].name === name) {
+        seat = i;
+        break;
+      }
+    }
+    if (seat < 0) seat = hashStr(name) % CHAT_COLORS.length;
+    return CHAT_COLORS[seat % CHAT_COLORS.length];
+  }
+
+  document.addEventListener(
+    "pointerdown",
+    function (ev) {
+      const t = ev.target;
+      if (t && t.closest && t.closest(".solo-menu, .solo-gear, .solo-gear-panel")) return;
+      closePopovers();
+    },
+    true
+  );
   document.addEventListener("pointerdown", pokeJazz, true);
   paintGate();
   pokeJazz();
