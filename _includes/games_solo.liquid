@@ -569,7 +569,7 @@
     flex-direction: column;
     align-items: center;
     gap: 4px;
-    z-index: 1;
+    z-index: 6;
   }
   .solo-seat-north {
     top: 78px;
@@ -756,6 +756,7 @@
     margin-left: calc(var(--fan-lap, 22) * -1px);
     transform-origin: var(--fan-origin, 50% 120%);
     flex: 0 0 auto;
+    border-radius: 6px;
   }
   .solo-backs .solo-back:first-child {
     margin-left: 0;
@@ -1498,13 +1499,14 @@
     font-weight: 700;
   }
   .solo-say {
-    position: absolute;
-    left: 50%;
-    bottom: calc(100% + 12px);
-    transform: translateX(-50%);
+    position: relative;
+    left: auto;
+    bottom: auto;
+    transform: none;
     z-index: 8;
     width: max-content;
-    max-width: 12rem;
+    max-width: 11rem;
+    margin: 0 0 6px;
     padding: 0.28rem 0.6rem;
     border: 3px solid #140c24;
     border-radius: 12px;
@@ -1516,6 +1518,11 @@
     white-space: normal;
     pointer-events: none;
     box-shadow: 3px 3px 0 #140c24;
+  }
+  .solo-nameblock {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
   }
   .solo-sitters {
     position: absolute;
@@ -2223,7 +2230,7 @@
   }
   .solo-seat.is-updibuck {
     max-width: none;
-    z-index: 2;
+    z-index: 7;
   }
   .solo-seat-west.is-updibuck .solo-back,
   .solo-seat-east.is-updibuck .solo-back,
@@ -2375,9 +2382,14 @@
       margin-top: -40px;
     }
     body.solo-fill .solo-hand.is-piles .solo-pile-card {
-      width: 54px;
-      height: 76px;
-      margin-top: -52px;
+      width: 64px;
+      height: 90px;
+      margin-top: -62px;
+    }
+    body.solo-fill .solo-seat.is-updibuck .solo-pile-card {
+      width: 52px;
+      height: 72px;
+      margin-top: -50px;
     }
     body.solo-fill .solo-sitters,
     body.solo-fill .solo-sitters-south,
@@ -2479,6 +2491,617 @@
       height: 108px;
     }
   }
+  .solo-seat,
+  .solo-sitters {
+    z-index: 6;
+  }
+  .solo-play {
+    z-index: 3;
+  }
+  .solo-play-north {
+    top: 30%;
+  }
+  .solo-play-south {
+    bottom: 28%;
+  }
+  .solo-play-west {
+    left: 38%;
+  }
+  .solo-play-east {
+    left: 62%;
+  }
+  .solo-sitters,
+  .solo-sitters-south,
+  .solo-sitters-west,
+  .solo-sitters-north,
+  .solo-sitters-east {
+    left: 50%;
+    right: auto;
+    top: 8px;
+    bottom: auto;
+    transform: translateX(-50%);
+    flex-wrap: wrap;
+    justify-content: center;
+    width: max-content;
+    max-width: 46%;
+  }
+  .solo-seat.is-updibuck .solo-pile-card,
+  .solo-seat.is-updibuck .solo-back {
+    width: 58px;
+    height: 80px;
+  }
+  .solo-hand.is-piles .solo-pile-card {
+    width: 78px;
+    height: 108px;
+    margin-top: -72px;
+  }
+  .solo-flag {
+    background: #ffe14a;
+  }
+  .solo-debug {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(20, 12, 36, 0.45);
+  }
+  .solo-debug[hidden] {
+    display: none;
+  }
+  .solo-debug-card {
+    position: relative;
+    width: min(520px, calc(100% - 32px));
+    padding: 22px 18px 16px;
+    background: #fff6d8;
+    color: #140c24;
+    border: 3px solid #140c24;
+    border-radius: 16px;
+    box-shadow: 4px 4px 0 #140c24;
+  }
+  .solo-debug-card textarea {
+    display: block;
+    width: 100%;
+    min-height: 140px;
+    box-sizing: border-box;
+    margin: 10px 0 14px;
+    padding: 8px;
+    border: 3px solid #140c24;
+    border-radius: 12px;
+    background: #fffdf8;
+    color: #140c24;
+    font: inherit;
+  }
+  .solo-debug-close {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 36px;
+    height: 36px;
+    border: 3px solid #140c24;
+    border-radius: 10px;
+    background: #e23b3b;
+    color: #fffdf8;
+    font-weight: 800;
+    cursor: pointer;
+  }
+  .solo-debug-actions {
+    display: flex;
+    justify-content: flex-end;
+  }
+  @media (max-width: 1099px), (orientation: portrait) {
+    body.solo-fill .solo-play {
+      width: 58px;
+      height: 80px;
+    }
+    body.solo-fill .solo-play-north {
+      top: 46%;
+      margin-top: -40px;
+    }
+    body.solo-fill .solo-play-south {
+      top: 46%;
+      bottom: auto;
+      margin-top: 8px;
+    }
+    body.solo-fill .solo-play-west,
+    body.solo-fill .solo-play-east {
+      top: 50%;
+    }
+    body.solo-fill .solo-seat-north .solo-back {
+      width: 36px;
+      height: 50px;
+    }
+    body.solo-fill .solo-seat-south {
+      bottom: 2px;
+    }
+    body.solo-fill .solo-seat-north {
+      top: 46px;
+    }
+    body.solo-fill .solo-sitters,
+    body.solo-fill .solo-sitters-south,
+    body.solo-fill .solo-sitters-west,
+    body.solo-fill .solo-sitters-north,
+    body.solo-fill .solo-sitters-east {
+      top: 6px;
+      bottom: auto;
+      max-width: 42%;
+    }
+    body.solo-fill .solo-seat.is-updibuck .solo-pile-card {
+      width: 48px;
+      height: 66px;
+      margin-top: -46px;
+    }
+  }
+  @media (orientation: portrait) {
+    body.solo-fill .solo-seat-north {
+      top: 118px;
+    }
+    body.solo-fill .solo-sitters,
+    body.solo-fill .solo-sitters-south,
+    body.solo-fill .solo-sitters-west,
+    body.solo-fill .solo-sitters-north,
+    body.solo-fill .solo-sitters-east {
+      top: 78px;
+      max-width: 70%;
+    }
+    body.solo-fill .solo-play-north {
+      top: 48%;
+    }
+    body.solo-fill .solo-play-south {
+      top: 48%;
+    }
+  }
+  @media (max-width: 1400px) {
+    body.solo-fill.solo-nonny .solo-play,
+    body.solo-fill .solo-play {
+      width: 56px;
+      height: 78px;
+    }
+    body.solo-fill .solo-seat-north {
+      top: 62px;
+    }
+    body.solo-fill .solo-seat-south {
+      bottom: 4px;
+      justify-content: flex-end;
+    }
+    body.solo-fill .solo-seat-south .solo-who {
+      order: 2;
+    }
+    body.solo-fill .solo-play-north,
+    body.solo-fill .solo-play-west,
+    body.solo-fill .solo-play-east {
+      top: 52%;
+      margin-top: -52px;
+    }
+    body.solo-fill .solo-play-south {
+      top: 52%;
+      bottom: auto;
+      margin-top: -8px;
+    }
+    body.solo-fill .solo-seat .solo-back,
+    body.solo-fill .solo-seat-north .solo-back,
+    body.solo-fill .solo-seat-west .solo-back,
+    body.solo-fill .solo-seat-east .solo-back,
+    body.solo-fill .solo-seat-south .solo-back {
+      width: 52px;
+      height: 74px;
+      margin-top: 0;
+      margin-left: -30px;
+      rotate: 0deg;
+      border-radius: 6px;
+      transform: none;
+    }
+    body.solo-fill .solo-seat .solo-back:first-child {
+      margin-left: 0;
+    }
+    body.solo-fill .solo-seat-west .solo-backs-fan,
+    body.solo-fill .solo-seat-east .solo-backs-fan,
+    body.solo-fill .solo-seat-north .solo-backs-fan {
+      display: flex !important;
+      flex-direction: row !important;
+      align-items: flex-end;
+      width: auto;
+    }
+    body.solo-fill .solo-seat-west,
+    body.solo-fill .solo-seat-east {
+      max-width: none;
+    }
+    body.solo-fill .solo-stack {
+      width: 24px;
+      height: 32px;
+    }
+    body.solo-fill .solo-won {
+      min-height: 28px;
+    }
+    body.solo-fill .solo-sitters,
+    body.solo-fill .solo-sitters-south,
+    body.solo-fill .solo-sitters-west,
+    body.solo-fill .solo-sitters-north,
+    body.solo-fill .solo-sitters-east {
+      left: 8px;
+      right: auto;
+      top: 6px;
+      transform: none;
+      justify-content: flex-start;
+      max-width: 34%;
+    }
+  }
+  @media (orientation: portrait) {
+    body.solo-fill .solo-seat-north {
+      top: 168px;
+    }
+    body.solo-fill .solo-felt-scores {
+      z-index: 8;
+    }
+    body.solo-fill .solo-sitters,
+    body.solo-fill .solo-sitters-south,
+    body.solo-fill .solo-sitters-west,
+    body.solo-fill .solo-sitters-north,
+    body.solo-fill .solo-sitters-east {
+      top: 118px;
+      left: 8px;
+      max-width: 96%;
+    }
+    body.solo-fill .solo-seat .solo-back {
+      width: 52px;
+      height: 72px;
+      margin-left: -30px;
+    }
+  }
+  body.solo-fill .solo-seat-name {
+    font-size: 1.45rem;
+    padding: 5px 12px;
+  }
+  body.solo-fill .solo-scores,
+  body.solo-fill .solo-felt-scores {
+    font-size: 1.7rem;
+  }
+  body.solo-fill .solo-bidboard b {
+    font-size: 2.2rem;
+  }
+  body.solo-fill .solo-chip {
+    font-size: 1.16rem;
+    padding: 0.62rem 0.9rem;
+    min-width: 7.1rem;
+  }
+  body.solo-fill .solo-chip b {
+    font-size: 0.86rem;
+  }
+  body.solo-fill .solo-btn {
+    font-size: 1.15rem;
+  }
+  body.solo-fill .solo-fan-slot {
+    width: 108px;
+    height: 150px;
+  }
+  body.solo-fill .solo-play {
+    width: 72px;
+    height: 100px;
+  }
+  body.solo-fill .solo-seat .solo-back {
+    width: 58px;
+    height: 82px;
+    margin-left: -32px;
+    border-radius: 6px;
+    rotate: 0deg;
+  }
+  body.solo-fill.solo-nonny .solo-seat-name {
+    font-size: 1.72rem;
+    padding: 6px 14px;
+  }
+  body.solo-fill.solo-nonny .solo-scores,
+  body.solo-fill.solo-nonny .solo-felt-scores {
+    font-size: 2.05rem;
+  }
+  body.solo-fill.solo-nonny .solo-bidboard b {
+    font-size: 2.5rem;
+  }
+  body.solo-fill.solo-nonny .solo-chip {
+    font-size: 1.38rem;
+    padding: 0.78rem 1.1rem;
+    min-width: 8.4rem;
+  }
+  body.solo-fill.solo-nonny .solo-chip b {
+    font-size: 1rem;
+  }
+  body.solo-fill.solo-nonny .solo-btn {
+    font-size: 1.32rem;
+  }
+  body.solo-fill.solo-nonny .solo-fan-slot {
+    width: 126px;
+    height: 176px;
+  }
+  body.solo-fill.solo-nonny .solo-play {
+    width: 86px;
+    height: 120px;
+  }
+  body.solo-fill.solo-nonny .solo-seat .solo-back {
+    width: 70px;
+    height: 98px;
+    margin-left: -38px;
+  }
+  body.solo-fill .solo-sitters .solo-seat-name {
+    font-size: 1.28rem;
+    padding: 4px 10px;
+  }
+  body.solo-fill .solo-screen-tools .solo-btn {
+    font-size: 1.12rem;
+  }
+  body.solo-fill.solo-nonny .solo-sitters .solo-seat-name {
+    font-size: 1.5rem;
+    padding: 5px 12px;
+  }
+  body.solo-fill.solo-nonny .solo-suit {
+    font-size: 3.1rem;
+  }
+  body.solo-fill.solo-nonny .solo-note,
+  body.solo-fill.solo-nonny .solo-status,
+  body.solo-fill.solo-nonny .solo-screen-tools .solo-btn,
+  body.solo-fill.solo-nonny .solo-say {
+    font-size: 1.28rem;
+  }
+  body.solo-fill .solo-scoreboard .solo-bidboard {
+    width: fit-content;
+    max-width: 100%;
+  }
+  @media (max-width: 1400px), (max-height: 900px), (orientation: portrait) {
+    body.solo-fill .solo-scoreboard .solo-bidboard {
+      max-width: calc(100% - min(500px, 54vw));
+    }
+    body.solo-fill:has(.solo-center button) .solo-bottom {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: env(safe-area-inset-bottom, 0px);
+      width: 100%;
+      margin-top: 0;
+      z-index: 12;
+    }
+    body.solo-fill:has(.solo-center button) .solo-felt {
+      margin-bottom: 324px;
+      min-height: 196px;
+    }
+    body.solo-fill .solo-center:has(button) {
+      position: fixed;
+      left: 8px;
+      right: 8px;
+      top: auto;
+      bottom: calc(200px + env(safe-area-inset-bottom, 0px));
+      transform: none;
+      width: auto;
+      max-width: none;
+      z-index: 16;
+    }
+    body.solo-fill:has(.solo-center button) .solo-seat-south {
+      bottom: 6px;
+    }
+    body.solo-fill.solo-nonny:has(.solo-center button) .solo-felt {
+      margin-bottom: 0;
+      min-height: 148px;
+      max-height: calc(100dvh - 600px);
+    }
+    body.solo-fill.solo-nonny .solo-center:has(button) {
+      bottom: calc(236px + env(safe-area-inset-bottom, 0px));
+    }
+  }
+  @media (max-width: 1099px) and (orientation: landscape) {
+    body.solo-fill .solo-felt {
+      margin-top: 14px;
+    }
+    body.solo-fill:has(.solo-sitter) .solo-felt {
+      margin-top: 62px;
+    }
+    body.solo-fill .solo-sitters,
+    body.solo-fill .solo-sitters-south,
+    body.solo-fill .solo-sitters-west,
+    body.solo-fill .solo-sitters-north,
+    body.solo-fill .solo-sitters-east {
+      top: -56px;
+      left: 8px;
+      max-width: 96%;
+    }
+    body.solo-fill .solo-seat-north {
+      top: 8px;
+    }
+    body.solo-fill .solo-seat-south {
+      bottom: 6px;
+    }
+    body.solo-fill .solo-seat-west,
+    body.solo-fill .solo-seat-east {
+      top: 52%;
+    }
+    body.solo-fill .solo-seat-north {
+      top: 2px;
+    }
+    body.solo-fill .solo-seat-south {
+      bottom: 2px;
+    }
+    body.solo-fill .solo-felt {
+      border-radius: 42px;
+    }
+    body.solo-fill .solo-seat-west {
+      left: 58px;
+    }
+    body.solo-fill .solo-seat-east {
+      right: 58px;
+    }
+    body.solo-fill.solo-nonny .solo-fan-slot {
+      width: 100px;
+      height: 138px;
+    }
+    body.solo-fill.solo-nonny .solo-hand {
+      min-height: 150px;
+      padding-top: 4px;
+    }
+    body.solo-fill.solo-nonny .solo-seat .solo-back {
+      width: 46px;
+      height: 62px;
+      margin-left: -26px;
+    }
+    body.solo-fill.solo-nonny .solo-seat-north {
+      top: 0;
+    }
+    body.solo-fill.solo-nonny .solo-seat-south {
+      bottom: 0;
+    }
+    body.solo-fill.solo-nonny .solo-seat-north .solo-back {
+      height: 56px;
+    }
+    body.solo-fill.solo-nonny:has(.solo-center button) .solo-felt {
+      max-height: 176px;
+      min-height: 176px;
+    }
+    body.solo-fill.solo-nonny .solo-center:has(button) {
+      bottom: calc(204px + env(safe-area-inset-bottom, 0px));
+    }
+    body.solo-fill.solo-nonny .solo-center:has(button) .solo-actions {
+      flex-wrap: nowrap;
+      justify-content: flex-start;
+      overflow-x: auto;
+      max-width: 100%;
+      padding: 4px 2px 8px;
+    }
+    body.solo-fill.solo-nonny .solo-center:has(button) .solo-chip {
+      padding: 0.42rem 0.8rem;
+    }
+    body.solo-fill .solo-play {
+      width: 58px;
+      height: 80px;
+    }
+    body.solo-fill .solo-play-north,
+    body.solo-fill .solo-play-south,
+    body.solo-fill .solo-play-west,
+    body.solo-fill .solo-play-east {
+      top: 50%;
+      bottom: auto;
+      margin-top: 0;
+      transform: translate(-50%, -50%);
+    }
+    body.solo-fill .solo-play-west {
+      left: 38%;
+    }
+    body.solo-fill .solo-play-north {
+      left: 46%;
+    }
+    body.solo-fill .solo-play-south {
+      left: 54%;
+    }
+    body.solo-fill .solo-play-east {
+      left: 62%;
+    }
+    body.solo-fill.solo-nonny .solo-play {
+      width: 74px;
+      height: 104px;
+    }
+    body.solo-fill .solo-felt:has(.is-updibuck) .solo-play-north,
+    body.solo-fill .solo-felt:has(.is-updibuck) .solo-play-south,
+    body.solo-fill .solo-felt:has(.is-updibuck) .solo-play-west,
+    body.solo-fill .solo-felt:has(.is-updibuck) .solo-play-east {
+      top: 68%;
+      bottom: auto;
+      margin-top: 0;
+    }
+    body.solo-fill .solo-felt:has(.solo-seat-south .solo-back) .solo-seat .solo-back {
+      width: 46px;
+      height: 64px;
+      margin-left: -26px;
+    }
+    body.solo-fill .solo-felt:has(.solo-seat-south .solo-back) .solo-play {
+      width: 42px;
+      height: 58px;
+    }
+    body.solo-fill .solo-seat.is-updibuck .solo-pile-card {
+      width: 48px;
+      height: 66px;
+      margin-top: -44px;
+    }
+    body.solo-fill .solo-felt:has(.is-updibuck) .solo-play {
+      width: 46px;
+      height: 64px;
+    }
+    body.solo-fill .solo-felt:has(.is-updibuck) .solo-play-north,
+    body.solo-fill .solo-felt:has(.is-updibuck) .solo-play-south,
+    body.solo-fill .solo-felt:has(.is-updibuck) .solo-play-west,
+    body.solo-fill .solo-felt:has(.is-updibuck) .solo-play-east {
+      top: 66%;
+    }
+    body.solo-fill.solo-nonny .solo-seat.is-updibuck .solo-pile-card {
+      width: 62px;
+      height: 86px;
+      margin-top: -56px;
+    }
+    body.solo-fill .solo-hand.is-piles .solo-pile-card {
+      width: 70px;
+      height: 98px;
+      margin-top: -66px;
+    }
+  }
+  .solo-pile .solo-pile-card:first-child,
+  body.solo-fill .solo-pile .solo-pile-card:first-child,
+  body.solo-fill .solo-hand.is-piles .solo-pile .solo-pile-card:first-child {
+    margin-top: 0;
+  }
+  body.solo-fill:has(.solo-hand.is-piles) .solo-seat-south {
+    bottom: 10px;
+  }
+  @media (orientation: portrait) {
+    body.solo-fill .solo-seat-north {
+      top: 214px;
+    }
+    body.solo-fill .solo-sitters,
+    body.solo-fill .solo-sitters-south,
+    body.solo-fill .solo-sitters-west,
+    body.solo-fill .solo-sitters-north,
+    body.solo-fill .solo-sitters-east {
+      top: 148px;
+      max-width: 96%;
+    }
+    body.solo-fill.solo-nonny .solo-seat-north {
+      top: 236px;
+    }
+    body.solo-fill.solo-nonny .solo-sitters,
+    body.solo-fill.solo-nonny .solo-sitters-south,
+    body.solo-fill.solo-nonny .solo-sitters-west,
+    body.solo-fill.solo-nonny .solo-sitters-north,
+    body.solo-fill.solo-nonny .solo-sitters-east {
+      top: 168px;
+    }
+    body.solo-fill .solo-fan-slot {
+      width: 78px;
+      height: 108px;
+    }
+    body.solo-fill.solo-nonny .solo-fan-slot {
+      width: 88px;
+      height: 122px;
+    }
+    body.solo-fill .solo-seat .solo-back {
+      width: 50px;
+      height: 70px;
+      margin-left: -28px;
+    }
+    body.solo-fill.solo-nonny .solo-seat .solo-back {
+      width: 58px;
+      height: 82px;
+      margin-left: -32px;
+    }
+    body.solo-fill:has(.solo-center button) .solo-felt {
+      margin-bottom: 286px;
+    }
+    body.solo-fill .solo-center:has(button) {
+      bottom: calc(156px + env(safe-area-inset-bottom, 0px));
+    }
+    body.solo-fill:has(.solo-center button) .solo-seat-south {
+      bottom: 8px;
+    }
+    body.solo-fill.solo-nonny:has(.solo-center button) .solo-felt {
+      margin-bottom: 310px;
+    }
+    body.solo-fill.solo-nonny .solo-center:has(button) {
+      bottom: calc(172px + env(safe-area-inset-bottom, 0px));
+    }
+  }
 </style>
 <script src="{{ '/assets/js/solo/engine.js' | relative_url | bust_file_cache }}"></script>
+<script src="{{ '/assets/js/solo/bots.js' | relative_url | bust_file_cache }}"></script>
 <script src="{{ '/assets/js/solo/table.js' | relative_url | bust_file_cache }}"></script>

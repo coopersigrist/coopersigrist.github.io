@@ -1,8 +1,9 @@
 (function () {
   "use strict";
   const E = window.SoloEngine;
+  const Bots = window.SoloBots;
   const root = document.getElementById("solo-root");
-  if (!E || !root) return;
+  if (!E || !Bots || !root) return;
 
   const NAME_POOL = ["Cooper", "Nonny", "Kirsten", "Peter", "Gretchen", "Alvina", "Yuhui", "Nika", "Derek", "Blaze", "Levi"];
   const SUIT_MARK = { c: "♣", s: "♠", h: "♥", d: "♦" };
@@ -176,6 +177,10 @@
   let gateCode = "";
   let watchSeat = -1;
   let lobbyGear = false;
+  let debugLog = [];
+  let debugOpen = false;
+  let debugFlagId = null;
+  let debugPlayN = 0;
   const ALL_BIDS = ["pass", "frock", "club-frock", "nolo", "wedding", "solo", "updibuck", "grando", "solo-du", "grando-du"];
   let wantFill = true;
   let optionsOpen = false;
@@ -1087,6 +1092,7 @@
       broadcast();
       return;
     }
+    recordAction(msg.action);
     clearSeatFlags(seat);
     if (power) maybeMad(seat, power);
     broadcast();
@@ -1400,7 +1406,8 @@
     const actor = seat != null ? match.players[seat] : null;
     const away = actor && (actor.bot || actor.away);
     if (!away) return;
-    botTimer = setTimeout(runAutomatic, delayFor("play"));
+    const updi = match.phase === "play" && match.contract === "updibuck";
+    botTimer = setTimeout(runAutomatic, updi ? 30 : delayFor("play"));
   }
 
   function tableIsBots() {
@@ -1464,17 +1471,8 @@
     const hand = match.hands[seat] || [];
     const held = E.legalTrump(match, seat);
     if (!held.length) return null;
-    if (level === "easy") return held[0];
-    let best = held[0];
-    let bestScore = -1;
-    held.forEach(function (s) {
-      const score = trumpScore(hand, s);
-      if (score > bestScore) {
-        bestScore = score;
-        best = s;
-      }
-    });
-    return best;
+    if (level === "easy" && Math.random() < 0.4) return held[Math.floor(Math.random() * held.length)];
+    return Bots.chooseTrump(hand, held) || held[0];
   }
 
   function hasBid(bids, id) {
@@ -1502,36 +1500,16 @@
       hand.some(function (c) {
         return c.id === "qs";
       });
-    const tally = suitTally(hand);
-    const long = longestSuit(hand).count;
     const out = !!(match.players[seat] && match.players[seat].points >= 26);
     if (out) {
       if (queens && hasBid(bids, "wedding")) return "wedding";
-      if (level !== "easy" && hasBid(bids, "club-frock") && tally.c >= 4) return "club-frock";
+      if (level !== "easy" && hasBid(bids, "club-frock") && Bots.estimateWithTrump(hand, "c").total >= 3) return "club-frock";
       if (hasBid(bids, "pass")) return "pass";
       return cheapestBid(bids);
     }
-    if (level === "easy") {
-      if (hasBid(bids, "pass")) return "pass";
-      if (queens && hasBid(bids, "wedding")) return "wedding";
-      if (hasBid(bids, "solo")) return "solo";
-      if ((long >= 4 || queens) && hasBid(bids, "solo-du")) return "solo-du";
-      return cheapestBid(bids);
-    }
-    const sharp = isSigrist(level);
-    if (queens && hasBid(bids, "wedding") && long < (sharp ? 6 : 7)) return "wedding";
-    if (hasBid(bids, "solo") && long >= (sharp ? 4 : 5)) return "solo";
-    if (queens && hasBid(bids, "wedding")) return "wedding";
-    if (hasBid(bids, "frock") && long >= 4) return "frock";
-    if (hasBid(bids, "club-frock") && tally.c >= (sharp ? 4 : 5)) return "club-frock";
-    if (sharp && !queens && long <= 2 && hasBid(bids, "nolo")) return "nolo";
+    const bid = Bots.chooseBid(hand, bids, level);
+    if (bids.indexOf(bid) !== -1) return bid;
     if (hasBid(bids, "pass")) return "pass";
-    if (hasBid(bids, "solo")) return "solo";
-    if (hasBid(bids, "frock")) return "frock";
-    if ((long >= 5 || (queens && long >= 4)) && hasBid(bids, "solo-du")) return "solo-du";
-    if (!queens && long <= 2 && hasBid(bids, "updibuck")) return "updibuck";
-    if (!queens && long <= 2 && hasBid(bids, "grando")) return "grando";
-    if (hasBid(bids, "solo-du")) return "solo-du";
     return cheapestBid(bids);
   }
 
@@ -1617,16 +1595,13 @@
   function pickPlay(seat, legal, level) {
     const must = calledId(seat, legal);
     if (must) return must;
-    const cards = rankedPlays(seat, legal);
-    if (!cards.length) return legal[legal.length - 1];
-    if (level === "easy") return cards[0].id;
-    if (match.contract === "nolo" || match.contract === "updibuck") return pickMisere(seat, cards);
-    const team = onBidTeam(seat);
-    if (!match.trick.length) return leadCard(cards, team, level);
-    const info = trickBest();
-    const winnerOnTeam = info.seat === match.bidder || (match.partnerSeat != null && info.seat === match.partnerSeat);
-    if (team === winnerOnTeam) return cards[0].id;
-    return cheapestWinner(cards, info.best) || cards[0].id;
+    if (!legal || !legal.length) return null;
+    if (match.contract === "updibuck") return Bots.chooseUpdibuck(E, match, seat, level, Math.random, updiBudget());
+    return Bots.choosePlay(match, seat, legal, level, E.strength);
+  }
+
+  function updiBudget() {
+    return tableIsBots() ? 180 : 8500;
   }
 
   function publishExtras() {
@@ -1721,7 +1696,116 @@
     showTaunt(seats, "mad", power, power > 0.7 ? "Hmph!" : "Hmph");
   }
 
+  function debugOn() {
+    return !!(isHost && match && match.settings && match.settings.debug);
+  }
+
+  function noteDebug(entry) {
+    if (!debugOn()) return;
+    debugLog.push(entry);
+  }
+
+  function handIds(seat) {
+    return ((match && match.hands && match.hands[seat]) || []).map(function (c) {
+      return c.id;
+    });
+  }
+
+  function debugHistory() {
+    return {
+      players: (match.players || []).map(function (p, seat) {
+        return { seat: seat, name: p.name, bot: !!p.bot, level: p.level || null, points: p.points };
+      }),
+      playerCount: (match.players || []).length,
+      botCount: (match.players || []).filter(function (p) {
+        return p.bot;
+      }).length,
+      deal: match.deal || 0,
+      contract: match.contract,
+      trump: match.trump,
+      events: debugLog.slice(),
+      log: (match.log || []).slice(),
+    };
+  }
+
+  function readDebugFolder() {
+    try {
+      return JSON.parse(localStorage.getItem("solo-debug-folder") || "[]") || [];
+    } catch (err) {
+      return [];
+    }
+  }
+
+  function writeDebugFolder(rows) {
+    localStorage.setItem("solo-debug-folder", JSON.stringify(rows));
+  }
+
+  function saveDebugRow(row) {
+    const rows = readDebugFolder();
+    rows.push(row);
+    writeDebugFolder(rows);
+  }
+
+  function flagButton() {
+    if (!debugOn()) return "";
+    return '<button type="button" class="solo-btn solo-flag" id="solo-flag">Flag</button>';
+  }
+
+  function debugDialog() {
+    if (!debugOpen) return "";
+    return (
+      '<div class="solo-debug" id="solo-debug"><div class="solo-debug-card">' +
+      '<button type="button" class="solo-debug-close" id="solo-debug-close" aria-label="Close">X</button>' +
+      "<p>What went wrong?</p>" +
+      '<textarea id="solo-debug-text" maxlength="2000" placeholder="Describe the issue"></textarea>' +
+      '<div class="solo-debug-actions"><button type="button" class="solo-btn solo-btn-solid" id="solo-debug-submit">Submit</button></div>' +
+      "</div></div>"
+    );
+  }
+
+  function bindDebug() {
+    const flag = root.querySelector("#solo-flag");
+    if (flag)
+      flag.onclick = function () {
+        const id = "dbg-" + Date.now();
+        const history = debugHistory();
+        history.id = id;
+        saveDebugRow({ kind: "history", id: id, history: history });
+        debugFlagId = id;
+        debugOpen = true;
+        paint();
+      };
+    const close = root.querySelector("#solo-debug-close");
+    if (close)
+      close.onclick = function () {
+        debugOpen = false;
+        paint();
+      };
+    const submit = root.querySelector("#solo-debug-submit");
+    if (submit)
+      submit.onclick = function () {
+        const box = root.querySelector("#solo-debug-text");
+        const text = box ? box.value.trim() : "";
+        saveDebugRow({ kind: "report", id: debugFlagId, report: text, historyId: debugFlagId });
+        debugOpen = false;
+        paint();
+      };
+    window.soloDebugReports = readDebugFolder;
+  }
+
+  function recordAction(action) {
+    if (!action || !debugOn()) return;
+    if (action.type === "bid") noteDebug({ kind: "bid", seat: action.seat, bid: action.bid, hand: handIds(action.seat) });
+    if (action.type === "play") {
+      debugPlayN += 1;
+      noteDebug({ kind: "play", order: debugPlayN, seat: action.seat, card: action.cardId });
+    }
+    if (action.type === "trump") noteDebug({ kind: "trump", seat: action.seat, suit: action.suit });
+    if (action.type === "call") noteDebug({ kind: "call", seat: action.seat, call: action.call });
+  }
+
   function punish(seat, action) {
+    noteDebug({ kind: "misplay", seat: seat, action: action, hand: handIds(seat) });
     const player = match.players[seat];
     const name = player ? player.name : "Someone";
     match.rebuke = { seat: seat, text: name + " tried to " + describeTry(action) };
@@ -1828,17 +1912,39 @@
     else if (match.phase === "trump") action = { seat: seat, type: "trump", suit: pickTrump(seat, level) || "c" };
     else if (match.phase === "call") {
       const calls = E.legalCalls(match) || [];
-      const call = isSigrist(level) ? calls[calls.length - 1] : calls[0];
+      const call = Bots.chooseCall(calls, match.hands[seat] || []) || calls[0];
       if (call && call.unknown) call.cardId = (match.hands[seat] || [])[0].id;
       action = { seat: seat, type: "call", call: call };
     } else if (match.phase === "play") {
       const legal = E.legalPlays(match, seat);
-      action = { seat: seat, type: "play", cardId: pickPlay(seat, legal, level) };
-    } else if (match.phase === "go-through") action = { seat: seat, type: "go", go: isSigrist(level) };
+      const thinkAt = Date.now();
+      const cardId = pickPlay(seat, legal, level);
+      action = { seat: seat, type: "play", cardId: cardId };
+      if (match.contract === "updibuck") {
+        const pause = tableIsBots() ? 280 : 10000;
+        const wait = Math.max(0, pause - (Date.now() - thinkAt));
+        const planned = action;
+        botTimer = setTimeout(function () {
+          if (!match || match.phase !== "play" || match.turn !== seat) return;
+          const power = blunderPower(seat, planned.cardId);
+          const err = E.act(match, planned);
+          if (err) return note(err);
+          recordAction(planned);
+          clearSeatFlags(seat);
+          if (power) maybeMad(seat, power);
+          broadcast();
+        }, wait);
+        return;
+      }
+    } else if (match.phase === "go-through") {
+      const left = Bots.bestTrumpEstimate(match.hands[seat] || []).total;
+      action = { seat: seat, type: "go", go: isSigrist(level) && left >= 3 };
+    }
     if (!action) return;
     const power = action.type === "play" ? blunderPower(seat, action.cardId) : 0;
     const err = E.act(match, action);
     if (err) return note(err);
+    recordAction(action);
     clearSeatFlags(seat);
     if (power) maybeMad(seat, power);
     broadcast();
@@ -1853,6 +1959,7 @@
         broadcast();
         return;
       }
+      recordAction(action);
       clearSeatFlags(action.seat);
       if (power) maybeMad(action.seat, power);
       pendingCall = null;
@@ -2385,6 +2492,7 @@
       randomDealer: !raw || !raw.dealerPicked || raw.randomDealer !== false,
       showCode: !raw || raw.showCode !== false,
       nameLimit: limit >= 4 && limit <= 24 ? Math.round(limit) : 15,
+      debug: !!(raw && raw.debug),
     };
   }
 
@@ -2396,6 +2504,7 @@
         randomDealer: settings.randomDealer !== false,
         showCode: settings.showCode !== false,
         nameLimit: nameCap(settings),
+        debug: !!settings.debug,
         dealerPicked: true,
       })
     );
@@ -2491,6 +2600,9 @@
     isHost = host;
     leftClean = false;
     watchSeat = -1;
+    debugLog = [];
+    debugPlayN = 0;
+    debugOpen = false;
     wantFill = true;
     history.replaceState(null, "", location.pathname + "?table=" + code.toUpperCase());
     connectTransports();
@@ -2540,6 +2652,7 @@
       switchHtml("set-face", settings.faceUp, "Cards face up") +
       switchHtml("set-dealer", settings.randomDealer, "Random dealer") +
       switchHtml("set-code", settings.showCode !== false, "Show code to all players") +
+      switchHtml("set-debug", settings.debug, "Debug mode") +
       '<label class="solo-field">Name length<input class="solo-num" id="set-length" type="number" min="4" max="24" value="' +
       nameCap(settings) +
       '"></label></div>'
@@ -2558,6 +2671,7 @@
       speakerButton() +
       musicButton() +
       optionsBlock() +
+      flagButton() +
       (wantFill ? "" : '<button type="button" class="solo-btn" id="solo-fill">Fill page</button>') +
       '<button type="button" class="solo-btn" id="solo-leave">Leave</button></div>' +
       '<div class="solo-lobby-card">' +
@@ -2578,7 +2692,8 @@
           ">Deal the first hand</button></div>"
         : '<p class="solo-note">Waiting for the host.</p>') +
       "</div></div>" +
-      leaveDialog();
+      leaveDialog() +
+      debugDialog();
     bindChrome();
     bindBotLevels();
     bindGear();
@@ -2607,7 +2722,7 @@
         const panel = root.querySelector("#solo-gear-panel");
         if (panel) panel.hidden = !lobbyGear;
       };
-    ["face", "dealer", "code", "length"].forEach(function (key) {
+    ["face", "dealer", "code", "length", "debug"].forEach(function (key) {
       const input = root.querySelector("#set-" + key);
       if (!input) return;
       input.onchange = function () {
@@ -2616,6 +2731,7 @@
         if (key === "dealer") match.settings.randomDealer = input.checked;
         if (key === "code") match.settings.showCode = input.checked;
         if (key === "length") match.settings.nameLimit = nameCap({ nameLimit: input.value });
+        if (key === "debug") match.settings.debug = input.checked;
         saveTableSettings(match.settings);
         broadcast();
       };
@@ -2653,6 +2769,104 @@
     const clean = String(name || "");
     const cap = nameCap();
     return clean.length > cap ? clean.slice(0, cap) : clean;
+  }
+
+  function compactLabels(names) {
+    const list = (names || []).map(function (name) {
+      return displayName(name);
+    });
+    const unique = list.map(function (name, index) {
+      let len = 1;
+      while (len < name.length) {
+        const prefix = name.slice(0, len).toLowerCase();
+        const clash = list.some(function (other, j) {
+          return j !== index && other.toLowerCase().indexOf(prefix) === 0;
+        });
+        if (!clash) break;
+        len += 1;
+      }
+      return name.slice(0, len);
+    });
+    const groups = {};
+    list.forEach(function (name, index) {
+      const key = name.slice(0, 1).toLowerCase();
+      if (!groups[key]) groups[key] = [];
+      groups[key].push(index);
+    });
+    const out = unique.slice();
+    Object.keys(groups).forEach(function (key) {
+      const ids = groups[key].slice().sort(function (a, b) {
+        return list[a].localeCompare(list[b]);
+      });
+      if (ids.length === 1) out[ids[0]] = list[ids[0]].slice(0, 1);
+      else {
+        out[ids[0]] = list[ids[0]].slice(0, 1);
+        for (let n = 1; n < ids.length; n++) out[ids[n]] = unique[ids[n]];
+      }
+    });
+    return out;
+  }
+
+  function nameIsCut(el) {
+    if (!el) return false;
+    const felt = root.querySelector(".solo-felt");
+    const score = root.querySelector(".solo-felt-scores");
+    const box = el.getBoundingClientRect();
+    if (el.scrollWidth > el.clientWidth + 1) return true;
+    if (felt && !el.closest(".solo-sitter")) {
+      const edge = felt.getBoundingClientRect();
+      if (box.left < edge.left + 2 || box.right > edge.right - 2 || box.top < edge.top + 2) return true;
+    }
+    if (box.left < 2 || box.right > window.innerWidth - 2 || box.top < 2) return true;
+    if (score && getComputedStyle(score).display !== "none") {
+      const s = score.getBoundingClientRect();
+      if (!(box.right <= s.left || box.left >= s.right || box.bottom <= s.top || box.top >= s.bottom)) return true;
+    }
+    return false;
+  }
+
+  function fitSeatNames() {
+    const players = (view && view.players) || [];
+    const labels = compactLabels(
+      players.map(function (p) {
+        return p.name;
+      })
+    );
+    const byName = {};
+    players.forEach(function (p, i) {
+      byName[p.name] = labels[i];
+    });
+    root.querySelectorAll("[data-full-name]").forEach(function (el) {
+      const full = el.getAttribute("data-full-name");
+      if (!full) return;
+      el.textContent = el.tagName === "B" ? full + ":" : full;
+    });
+    const score = root.querySelector(".solo-felt-scores");
+    let scoreHit = false;
+    const named = [...root.querySelectorAll(".solo-seat-name")];
+    named.forEach(function (el) {
+      if (nameIsCut(el)) scoreHit = true;
+    });
+    named.forEach(function (el, i) {
+      const a = el.getBoundingClientRect();
+      named.slice(i + 1).forEach(function (other) {
+        const b = other.getBoundingClientRect();
+        if (!(a.right <= b.left + 2 || a.left >= b.right - 2 || a.bottom <= b.top + 2 || a.top >= b.bottom - 2)) scoreHit = true;
+      });
+    });
+    if (score && getComputedStyle(score).display !== "none") {
+      const s = score.getBoundingClientRect();
+      root.querySelectorAll(".solo-seat-name, .solo-sitter").forEach(function (el) {
+        const b = el.getBoundingClientRect();
+        if (!(b.right <= s.left || b.left >= s.right || b.bottom <= s.top || b.top >= s.bottom)) scoreHit = true;
+      });
+    }
+    if (!scoreHit) return;
+    root.querySelectorAll("[data-full-name]").forEach(function (el) {
+      const full = el.getAttribute("data-full-name");
+      if (!byName[full]) return;
+      el.textContent = el.tagName === "B" ? byName[full] + ":" : byName[full];
+    });
   }
 
   function hostSuffix(p) {
@@ -3038,6 +3252,7 @@
     const assistInput = root.querySelector("#solo-assist");
     const autoInput = root.querySelector("#solo-autosort");
     const fill = root.querySelector("#solo-fill");
+    bindDebug();
     if (copy)
       copy.onclick = function () {
         const link = location.origin + location.pathname + "?table=" + code.toUpperCase();
@@ -3175,7 +3390,9 @@
           (p.out ? " solo-out" : "") +
           '" data-seat="' +
           i +
-          '"><b>' +
+          '"><b data-full-name="' +
+          esc(p.name) +
+          '">' +
           esc(displayName(p.name)) +
           ':</b> <span class="solo-score-num">' +
           (p.out ? "out" : formatPoints(shownPoints(i, p))) +
@@ -3307,7 +3524,11 @@
       side +
       (p.out ? " solo-out" : "") +
       '">' +
+      '<span data-full-name="' +
+      esc(p.name) +
+      '">' +
       esc(displayName(p.name)) +
+      "</span>" +
       hostSuffix(p) +
       (view.dealer === seat ? dealerPip((view.deal || 0) + ":" + seat, true) : "") +
       "</div></div></div>"
@@ -3441,7 +3662,11 @@
           (view.turn === seat ? " solo-live" : "") +
           side +
           '">' +
+          '<span data-full-name="' +
+          esc(p.name) +
+          '">' +
           esc(displayName(p.name)) +
+          "</span>" +
           hostSuffix(p) +
           (view.dealer === seat ? dealerPip((view.deal || 0) + ":" + seat, true) : "") +
           "</div></div>" +
@@ -3465,6 +3690,7 @@
       speakerButton() +
       musicButton() +
       optionsBlock() +
+      flagButton() +
       '<button type="button" class="solo-btn solo-chat-open" id="solo-chat-open">Chat</button>' +
       (wantFill ? "" : '<button type="button" class="solo-btn" id="solo-fill">Fill page</button>') +
       '<button type="button" class="solo-btn" id="solo-leave">Leave</button></div>' +
@@ -3484,6 +3710,7 @@
       banner() +
       "</div>" +
       leaveDialog() +
+      debugDialog() +
       '<div class="solo-bottom"><div class="solo-playfield"><div class="solo-hand' +
       (updi && mySeat >= 0 ? " is-piles" : !autosort ? " is-arranged" : "") +
       '">' +
@@ -3514,6 +3741,8 @@
     bindTable();
     armSweep();
     armTally();
+    fitSeatNames();
+    requestAnimationFrame(fitSeatNames);
   }
 
   let handFloat = null;
