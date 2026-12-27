@@ -69,13 +69,13 @@ On a normal contract:
 - If it cannot win, it throws the legal card with the lowest keep chance. That is the least useful card, not the ace. Fair and easy bots sometimes throw a slightly more useful card. They almost never throw a card above 50% keep chance, and never the best card in the hand.
 - When the bidding side is on lead and holds a trump that is still likely to win, it leads the highest such trump to pull trump.
 
-Nolo does not use the winning logic. The bot plays the highest card that still loses the trick, so dangerous cards leave the hand. If every legal card wins, it plays the lowest of them.
+Nolo does not use the winning logic. On lead, the bidder plays the lowest legal card, so a high card is not left to win the trick. When following, the bidder plays the highest card that still loses the trick, so dangerous cards leave the hand. If every legal card wins, the bidder plays the lowest of them. The other players do the opposite: they lead low, and they beat the bidder when the bidder is winning the trick.
 
 ## Updibuck
 
 Updibuck hands are face up, so the bot searches the replies instead of guessing. The bidder tries to finish with no tricks. Every other player tries to make the bidder take tricks. A move is ranked first by how many tricks the bidder is forced to take if everyone answers well, and then by how many winning replies stay open.
 
-The search deepens until its time budget. In a watched game the bot waits about 10 seconds before playing, and the search uses that pause. The chosen move is:
+The search deepens until its time budget. It runs in short slices, so the table stays usable while the bots think. Finished positions are cached, and a later bot reuses that search instead of starting the same search again. Branches that cannot beat the best reply already found are pruned. The search for a position happens once. The chosen move is:
 
 - Sigrist: 80% the best move, 18% the second, 2% the third. If that third choice cannot still win, the bot plays the lowest card.
 - Fair: 50% the best, 45% the second, 5% the third.
