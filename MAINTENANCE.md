@@ -407,7 +407,9 @@ Trick-taking card game (Wisconsin / 32-card Solo family). Four or more players; 
 | Page                               | `_pages/games_solo.md`                           |
 | Shell + large inline CSS           | `_includes/games_solo.liquid`                    |
 | Rules engine (pure, Node-testable) | `assets/js/solo/engine.js` → `window.SoloEngine` |
-| UI, bots, audio, lobby, netcode    | `assets/js/solo/table.js`                        |
+| Bot bidding and play               | `assets/js/solo/bots.js` → `window.SoloBots`     |
+| Bot notes                          | `assets/js/solo/BOTS.md`                         |
+| UI, audio, lobby, netcode, flags   | `assets/js/solo/table.js`                        |
 | Engine tests                       | `assets/js/solo/engine.test.js` (Node `assert`)  |
 | Face cards                         | `assets/img/solo/*.png`                          |
 | Hub art                            | `assets/img/games/solo.jpg`                      |
@@ -424,7 +426,11 @@ Each lobby code is a separate channel. Multiple Solo games can run at the same t
 
 Treat the public MQTT broker as untrusted: anyone who can guess a table code can see relay traffic. Do not put secrets in Solo messages.
 
-`table.js` is large (~4k lines): lobby, bots, chat, jazz/music mix, per-player settings in `localStorage`, “Nonny” deck mode, assist/autosort, history. Change rules in `engine.js` and extend `engine.test.js`. Change presentation/netcode in `table.js`. After rules changes, run `node assets/js/solo/engine.test.js` if Node is available.
+`table.js` is large (~4k lines): lobby, chat, jazz/music mix, per-player settings in `localStorage`, “Nonny” deck mode, assist/autosort, history, and host debug flags. Change rules in `engine.js` and extend `engine.test.js`. Change bot estimates and play in `bots.js`, and keep `BOTS.md` aligned. Change presentation/netcode in `table.js`. After rules changes, run `node assets/js/solo/engine.test.js` if Node is available.
+
+Host debug mode stores flags in `localStorage` key `solo-debug-folder`. **Send to Cooper** posts the batch to FormSubmit at `https://formsubmit.co/ajax/csigrist@umass.edu`. That address is already activated; a new recipient address would need another FormSubmit activation click. A successful send requires JSON `success` of `true` or `"true"`. If the automatic send fails, the dialog copies the flags and opens a `mailto:csigrist@umass.edu` draft, and the flags stay in the folder until an automatic send works. After an activation failure, **Send to Cooper** opens the draft again until **Retry automatic send** succeeds.
+
+Updibuck hands are face up only after the contract starts. A later bid must not keep showing the previous updibuck faces. The partner card is required only when its suit is led.
 
 Solo play hides the site navbar (`body.solo-fill`). Keep that behavior when restyling.
 

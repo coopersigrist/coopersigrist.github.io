@@ -182,6 +182,7 @@
   let debugFlagId = null;
   let debugDraft = "";
   let debugStatus = "";
+  let debugSending = false;
   let debugPlayN = 0;
   const ALL_BIDS = ["pass", "frock", "club-frock", "nolo", "wedding", "solo", "updibuck", "grando", "solo-du", "grando-du"];
   let wantFill = true;
@@ -1444,6 +1445,7 @@
   function calledId(seat, legal) {
     const call = match.partnerCall;
     if (!call || match.partnerPlayed) return null;
+    if (!match.trick.length || match.leadSuit !== call.suit) return null;
     const hand = match.hands[seat] || [];
     for (let i = 0; i < hand.length; i++) {
       const c = hand[i];
@@ -1810,9 +1812,18 @@
       '<div class="solo-debug-actions"><button type="button" class="solo-btn solo-btn-solid" id="solo-debug-submit">Submit</button></div>' +
       "<p>Current flags</p>" +
       flagListHtml() +
-      '<div class="solo-debug-actions"><button type="button" class="solo-btn solo-btn-solid" id="solo-debug-send"' +
-      (reports.length ? "" : " disabled") +
+      '<div class="solo-debug-actions">' +
+      '<button type="button" class="solo-btn" id="solo-debug-copy"' +
+      (reports.length && !debugSending ? "" : " disabled") +
+      ">Copy flags</button>" +
+      '<button type="button" class="solo-btn solo-btn-solid" id="solo-debug-send"' +
+      (reports.length && !debugSending ? "" : " disabled") +
       ">Send to Cooper</button></div>" +
+      (flagMailHold()
+        ? '<div class="solo-debug-actions"><button type="button" class="solo-btn" id="solo-debug-retry"' +
+          (reports.length && !debugSending ? "" : " disabled") +
+          ">Retry automatic send</button></div>"
+        : "") +
       "</div></div>"
     );
   }
@@ -1852,31 +1863,37 @@
         beginFlag();
         paint();
       };
-    const send = root.querySelector("#solo-debug-send");
-    if (send)
-      send.onclick = function () {
+    const copy = root.querySelector("#solo-debug-copy");
+    if (copy)
+      copy.onclick = function () {
         const field = root.querySelector("#solo-debug-text");
         debugDraft = field ? field.value : debugDraft;
-        if (!currentFlags().length) {
-          debugStatus = "There are no flags to send.";
+        const batch = flagBatchText();
+        if (!batch) {
+          debugStatus = "There are no flags to copy.";
           paint();
           return;
         }
-        send.disabled = true;
-        debugStatus = "Sending…";
-        const status = root.querySelector("#solo-debug-status");
-        if (status) status.textContent = debugStatus;
-        sendFlagBatch().then(
+        copyFlagText(batch).then(
           function () {
-            writeDebugFolder([]);
-            debugStatus = "Sent to Cooper.";
+            debugStatus = "Flags copied.";
             paint();
           },
           function () {
-            debugStatus = "The flags are still here, but the email did not send.";
+            debugStatus = "The flags could not be copied.";
             paint();
           }
         );
+      };
+    const send = root.querySelector("#solo-debug-send");
+    if (send)
+      send.onclick = function () {
+        sendCurrentFlags(false);
+      };
+    const retry = root.querySelector("#solo-debug-retry");
+    if (retry)
+      retry.onclick = function () {
+        sendCurrentFlags(true);
       };
     window.soloDebugReports = readDebugFolder;
   }
@@ -1889,38 +1906,155 @@
     return {};
   }
 
+  function flagMailHold() {
+    try {
+      return sessionStorage.getItem("solo-flag-mail-hold") || "";
+    } catch (err) {
+      return "";
+    }
+  }
+
+  function setFlagMailHold(value) {
+    try {
+      if (value) sessionStorage.setItem("solo-flag-mail-hold", value);
+      else sessionStorage.removeItem("solo-flag-mail-hold");
+    } catch (err) {}
+  }
+
+  function flagBatchText() {
+    const reports = currentFlags();
+    if (!reports.length) return "";
+    return reports
+      .map(function (row, index) {
+        const history = flagHistory(row.historyId || row.id);
+        const log = (history.log || []).join("\n");
+        return (
+          "Flag " +
+          (index + 1) +
+          " (" +
+          (row.id || "") +
+          ")\n" +
+          (row.report || "(no description)") +
+          (log ? "\n\n" + log : "")
+        );
+      })
+      .join("\n\n----\n\n");
+  }
+
+  function copyFlagText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text);
+    }
+    return new Promise(function (resolve, reject) {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.left = "-9999px";
+      document.body.appendChild(area);
+      area.select();
+      try {
+        if (document.execCommand("copy")) resolve();
+        else reject(new Error("copy failed"));
+      } catch (err) {
+        reject(err);
+      }
+      area.remove();
+    });
+  }
+
+  function openFlagDraft(text) {
+    const reports = currentFlags();
+    const subject = "Solo flags (" + reports.length + ")";
+    const limit = 1600;
+    const body =
+      text.length > limit ? text.slice(0, limit) + "\n\n[The full flags were copied to the clipboard.]" : text;
+    const link = document.createElement("a");
+    link.href =
+      "mailto:csigrist@umass.edu?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
+    link.rel = "noopener";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
+  function handOffFlags(reason) {
+    const text = flagBatchText();
+    return copyFlagText(text).then(
+      function () {
+        openFlagDraft(text);
+        debugStatus = reason + " The flags were copied, and an email draft to Cooper is open. They stay in this list until you send that draft or an automatic send works.";
+        paint();
+      },
+      function () {
+        openFlagDraft(text);
+        debugStatus = reason + " An email draft to Cooper is open. The flags are still in this list.";
+        paint();
+      }
+    );
+  }
+
+  function sendCurrentFlags(forceAuto) {
+    const field = root.querySelector("#solo-debug-text");
+    debugDraft = field ? field.value : debugDraft;
+    if (!currentFlags().length) {
+      debugStatus = "There are no flags to send.";
+      paint();
+      return;
+    }
+    if (debugSending) return;
+    if (!forceAuto && flagMailHold() === "activation") {
+      handOffFlags(
+        "FormSubmit is still waiting for the activation link in csigrist@umass.edu, including junk and quarantine."
+      );
+      return;
+    }
+    debugSending = true;
+    debugStatus = "Sending…";
+    paint();
+    sendFlagBatch().then(
+      function () {
+        debugSending = false;
+        setFlagMailHold("");
+        writeDebugFolder([]);
+        debugStatus = "Sent to Cooper.";
+        paint();
+      },
+      function (err) {
+        debugSending = false;
+        const message = (err && err.message) || "The automatic email did not send.";
+        if (/needs Activation/i.test(message)) setFlagMailHold("activation");
+        handOffFlags(message);
+      }
+    );
+  }
+
   function sendFlagBatch() {
     const reports = currentFlags();
-    const lines = reports.map(function (row, index) {
-      return (
-        "Flag " +
-        (index + 1) +
-        " (" +
-        (row.id || "") +
-        ")\n" +
-        (row.report || "(no description)") +
-        "\n\nHistory:\n" +
-        JSON.stringify(flagHistory(row.historyId || row.id), null, 2)
-      );
-    });
     const body = new FormData();
     body.append("_subject", "Solo flags (" + reports.length + ")");
     body.append("_captcha", "false");
     body.append("_template", "box");
-    body.append("report", lines.join("\n\n----\n\n") || "(no flags)");
+    body.append("_url", location.href);
+    body.append("report", flagBatchText() || "(no flags)");
     body.append("count", String(reports.length));
-    return fetch("https://formsubmit.co/ajax/csigrist@umass.edu", {
+    const send = fetch("https://formsubmit.co/ajax/csigrist@umass.edu", {
       method: "POST",
       headers: { Accept: "application/json" },
       body: body,
     }).then(function (res) {
       return res.json().then(function (payload) {
-        if (!res.ok || (payload && payload.success === "false") || (payload && payload.success === false)) {
-          throw new Error((payload && payload.message) || "send failed");
-        }
+        const ok = payload && (payload.success === true || payload.success === "true");
+        if (!res.ok || !ok) throw new Error((payload && payload.message) || "send failed");
         return payload;
       });
     });
+    const timeout = new Promise(function (_, reject) {
+      setTimeout(function () {
+        reject(new Error("send timed out"));
+      }, 15000);
+    });
+    return Promise.race([send, timeout]);
   }
 
   function recordAction(action) {
@@ -3771,7 +3905,8 @@
     const active = view.active || [];
     const legal = isHost && match && match.turn === mySeat ? playsFor(mySeat) : guestLegal();
     const hand = arrangeHand(view.reveal && view.hands && view.hands[mySeat] ? view.hands[mySeat] : myHand || []);
-    const updi = view.contract === "updibuck" && !!(view.reveal || view.faceUp);
+    const handOpen = view.phase === "play" || view.phase === "collect" || view.phase === "scored" || view.phase === "misdeal" || view.phase === "done";
+    const updi = handOpen && view.contract === "updibuck" && !!(view.reveal || view.faceUp);
     const seats = active
       .map(function (seat) {
         const p = players[seat];
@@ -3780,7 +3915,7 @@
         const showFaces =
           view.hands &&
           view.hands[seat] &&
-          (view.reveal || view.faceUp) &&
+          ((view.reveal && handOpen) || view.faceUp) &&
           (seat !== mySeat || mySeat < 0 || view.phase === "scored" || view.phase === "misdeal" || view.phase === "done");
         const backs =
           updi && view.hands && view.hands[seat] && seat !== mySeat
@@ -3871,7 +4006,7 @@
             .join("")) +
       "</div>" +
       playHint() +
-      (assist && view.contract === "updibuck" ? '<p class="solo-note solo-hint">Updibuck. Hands are face up. Nobody talks.</p>' : "") +
+      (assist && handOpen && view.contract === "updibuck" ? '<p class="solo-note solo-hint">Updibuck. Hands are face up. Nobody talks.</p>' : "") +
       '</div></div><aside class="solo-rail' +
       (historyOpen ? "" : " is-collapsed") +
       '"><button type="button" class="solo-rail-toggle" id="solo-history-toggle" aria-expanded="' +
