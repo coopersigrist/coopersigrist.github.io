@@ -34,7 +34,7 @@ These contracts count tricks the hand is likely to be forced to take, not tricks
 - A suit of four or more cards that does not hold the 7 is likely to be forced later. Someone else has the 7, and the high cards come due after the low cards are gone. A run such as 8 through queen is the usual case. Updibuck weighs this more heavily, because every hand is face up and the other players can lead that suit on purpose.
 - A void helps. Each missing suit is a chance to throw a dangerous card away, so each void cancels part of one likely trick. Fewer suits makes an updibuck safer.
 
-A nolo is considered only when this count is 2 or less and no suit is a forced trick. An updibuck is considered only when the updibuck count is 1 or less, no suit is a forced singleton, and no suit's lowest card is a 10 or higher.
+A nolo is considered only when this count is 2 or less and no suit is a forced trick. An updibuck is considered only when the updibuck count is 1 or less, the hand holds no ace, no suit is a forced singleton, and no suit's lowest card is a 10 or higher.
 
 ## Bidding
 
@@ -43,7 +43,7 @@ The bot bids the strongest contract the estimate supports, and only if that bid 
 - Grando-du when the no-trump suit tricks are 8.
 - Solo-du when the best trump total is 8.
 - Grando when the no-trump suit tricks are at least 5.
-- Updibuck when the updibuck count is at most 1 and the suit floors above are safe.
+- Updibuck when the updibuck count is at most 1, the hand holds no ace, and the suit floors above are safe.
 - Solo when the best trump total is at least 5.
 - Wedding when the hand holds both black queens and the best trump total is under 5.
 - Club frock when clubs is the best trump and the total is 3 or 4. Otherwise a frock in that same 3-to-4 range.
@@ -70,6 +70,8 @@ On a normal contract:
 - When the bidding side is on lead and holds a trump that is still likely to win, it leads the highest such trump to pull trump.
 
 Nolo does not use the winning logic. On lead, the bidder plays the lowest legal card, so a high card is not left to win the trick. When following, the bidder plays the highest card that still loses the trick, so dangerous cards leave the hand. If every legal card wins, the bidder plays the lowest of them. The other players do the opposite: they lead low, and they beat the bidder when the bidder is winning the trick.
+
+In updibuck, once the bidder can no longer win the trick, every other player throws the highest card that still loses the trick. If every legal card wins, that player throws the highest card. The partner card is required only when its suit is led. A player who cannot follow throws a low card and keeps the partner card.
 
 ## Updibuck
 

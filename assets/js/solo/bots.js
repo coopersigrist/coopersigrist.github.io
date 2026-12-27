@@ -270,7 +270,10 @@
     if (suits >= 8 && take("grando-du")) return "grando-du";
     if (total >= 8 && take("solo-du")) return "solo-du";
     if (suits >= 5 && take("grando")) return "grando";
-    if (updiTricks <= 1 && !updi.forcedSuit && !updi.highFloor && take("updibuck")) return "updibuck";
+    const holdsAce = (hand || []).some(function (card) {
+      return card && card.rank === "a";
+    });
+    if (updiTricks <= 1 && !updi.forcedSuit && !updi.highFloor && !holdsAce && take("updibuck")) return "updibuck";
     if (total >= 5 && take("solo")) return "solo";
     if (queens && total < 5 && take("wedding")) return "wedding";
     if (total >= 3 && total <= 4) {
@@ -471,7 +474,19 @@
   }
 
   function discardId(scored, hand, level, strength, match, roll) {
-    const ranked = scored.slice().sort(function (a, b) {
+    const call = match.partnerCall;
+    const ranked = scored
+      .filter(function (row) {
+        if (!call || match.partnerPlayed) return true;
+        const card = row.card;
+        const called = call.unknown ? card.wild && card.wild.suit === call.suit : !card.wild && card.rank === call.rank && card.suit === call.suit;
+        return !called;
+      })
+      .sort(function (a, b) {
+        return a.keep - b.keep;
+      });
+    if (!ranked.length) ranked.push.apply(ranked, scored);
+    ranked.sort(function (a, b) {
       return a.keep - b.keep;
     });
     let pick = ranked[0];
@@ -744,9 +759,51 @@
     return choice.id;
   }
 
+  function bidderCannotWinTrick(engine, match) {
+    if (!match.trick.length || match.bidder == null) return false;
+    const best = currentBest(match, engine.strength);
+    if (!best) return false;
+    const bidderPlayed = match.trick.some(function (play) {
+      return play.seat === match.bidder;
+    });
+    if (bidderPlayed) return best.seat !== match.bidder;
+    const lead = match.leadSuit;
+    const winning = engine.strength(best.card, match.trump, lead, match.partnerCall);
+    const hand = match.hands[match.bidder] || [];
+    const followers = hand.filter(function (card) {
+      return engine.effectiveSuit ? engine.effectiveSuit(card, match.trump) === lead : card.suit === lead;
+    });
+    const pool = followers.length ? followers : hand;
+    return !pool.some(function (card) {
+      return engine.strength(card, match.trump, lead, match.partnerCall) > winning;
+    });
+  }
+
+  function dumpUpdibuck(engine, match, seat, legal) {
+    if (seat === match.bidder || !bidderCannotWinTrick(engine, match)) return null;
+    const hand = match.hands[seat] || [];
+    const lead = match.leadSuit;
+    const best = currentBest(match, engine.strength);
+    const winning = best ? engine.strength(best.card, match.trump, lead, match.partnerCall) : -1;
+    const cards = (legal || [])
+      .map(function (id) {
+        return cardById(hand, id);
+      })
+      .filter(Boolean)
+      .sort(function (a, b) {
+        return engine.strength(b, match.trump, lead, match.partnerCall) - engine.strength(a, match.trump, lead, match.partnerCall);
+      });
+    const losers = cards.filter(function (card) {
+      return engine.strength(card, match.trump, lead, match.partnerCall) < winning;
+    });
+    const pick = losers[0] || cards[0];
+    return pick ? pick.id : null;
+  }
+
   function chooseUpdibuck(engine, match, seat, level, rng, budgetMs) {
     const found = searchUpdibuck(engine, match, seat, budgetMs == null ? 8000 : budgetMs);
-    return pickRanked(found.ranked, level, engine.strength, match, rng) || found.id;
+    const picked = pickRanked(found.ranked, level, engine.strength, match, rng) || found.id;
+    return dumpUpdibuck(engine, match, seat, engine.legalPlays(match, seat)) || picked;
   }
 
   function chooseUpdibuckAsync(engine, match, seat, level, rng, budgetMs, done, alive) {
@@ -756,7 +813,8 @@
       seat,
       budgetMs == null ? 8000 : budgetMs,
       function (found) {
-        done(pickRanked(found.ranked, level, engine.strength, match, rng) || found.id);
+        const picked = pickRanked(found.ranked, level, engine.strength, match, rng) || found.id;
+        done(dumpUpdibuck(engine, match, seat, engine.legalPlays(match, seat)) || picked);
       },
       alive
     );
