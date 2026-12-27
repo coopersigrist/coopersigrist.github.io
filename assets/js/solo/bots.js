@@ -495,19 +495,38 @@
 
   function chooseMisere(match, seat, cards, level, strength, roll) {
     const lead = match.trick.length ? match.leadSuit : null;
-    const best = currentBest(match, strength);
-    const winning = best ? strength(best.card, match.trump, lead, match.partnerCall) : -1;
-    const losers = cards.filter(function (card) {
-      if (!match.trick.length) return true;
-      return strength(card, match.trump, lead, match.partnerCall) < winning || strength(card, match.trump, lead, match.partnerCall) <= 0;
-    });
-    const pool = losers.length ? losers : cards;
-    pool.sort(function (a, b) {
-      return strength(b, match.trump, lead || effectiveLead(b, match.trump), match.partnerCall) -
-        strength(a, match.trump, lead || effectiveLead(a, match.trump), match.partnerCall);
-    });
-    if (!losers.length) {
-      pool.reverse();
+    const bidder = match.bidder;
+    const defending = seat !== bidder;
+    function cardStrength(card) {
+      return strength(card, match.trump, lead || effectiveLead(card, match.trump), match.partnerCall);
+    }
+    function byStrength(list, highFirst) {
+      return list.slice().sort(function (a, b) {
+        return highFirst ? cardStrength(b) - cardStrength(a) : cardStrength(a) - cardStrength(b);
+      });
+    }
+    let pool;
+    if (!match.trick.length) {
+      // A low lead is how a nolo stays lost. A high lead wins the trick unless
+      // someone can beat it, which is how the flagged king of hearts lost.
+      pool = byStrength(cards, false);
+    } else {
+      const best = currentBest(match, strength);
+      const winning = best ? strength(best.card, match.trump, lead, match.partnerCall) : -1;
+      const bidderWinning = !!(best && best.seat === bidder);
+      if (defending && bidderWinning) {
+        const beaters = cards.filter(function (card) {
+          return cardStrength(card) > winning;
+        });
+        pool = beaters.length ? byStrength(beaters, false) : byStrength(cards, false);
+      } else if (defending) {
+        pool = byStrength(cards, false);
+      } else {
+        const losers = cards.filter(function (card) {
+          return cardStrength(card) < winning;
+        });
+        pool = losers.length ? byStrength(losers, true) : byStrength(cards, false);
+      }
     }
     if (!isSigrist(level) && pool.length > 1 && roll() < (level === "easy" ? 0.25 : 0.1)) return pool[1].id;
     return pool[0].id;
@@ -521,17 +540,53 @@
     return (match.tricks && match.tricks[match.bidder]) || 0;
   }
 
+  const updiCache = {};
+
+  function updiKey(match) {
+    const hands = (match.hands || [])
+      .map(function (hand) {
+        return (hand || [])
+          .map(function (card) {
+            return card.id;
+          })
+          .sort()
+          .join(",");
+      })
+      .join("|");
+    const trick = (match.trick || [])
+      .map(function (play) {
+        return play.seat + ":" + play.card.id;
+      })
+      .join(",");
+    return [match.deal || 0, match.bidder, match.turn, match.tricksPlayed || 0, hands, trick].join("/");
+  }
+
+  function sortUpdiRank(ranked, seat, bidder) {
+    ranked.sort(function (a, b) {
+      if (seat === bidder) return a.tricks - b.tricks || b.wins - a.wins;
+      return b.tricks - a.tricks || a.wins - b.wins;
+    });
+    return ranked;
+  }
+
   // Updibuck search. Hands are face up, so the reply is exact. The bidder tries
   // to finish with 0 tricks. Everyone else tries to make the bidder take tricks.
   // A move is scored by the tricks the bidder is forced to take if everyone
   // answers as well as they can. Ties go to the move with more winning replies
-  // still open. The search stops at the time budget and keeps the best depth
-  // it finished.
-  function searchUpdibuck(engine, match, seat, budgetMs) {
+  // still open. Finished positions are cached, so the next bot can reuse that
+  // search instead of starting over. Branches that cannot beat the best reply
+  // already found are pruned. The search can yield so the table stays usable.
+  function* searchUpdibuckSteps(engine, match, seat, budgetMs, sliceMs) {
     const started = Date.now();
     const bidder = match.bidder;
     const legal = engine.legalPlays(match, seat);
-    if (legal.length <= 1) return { id: legal[0], ranked: legal.map(function (id) { return { id: id, tricks: 0, wins: 1 }; }) };
+    const cached = updiCache[updiKey(match)];
+    if (cached) return cached;
+    if (legal.length <= 1) {
+      const only = { id: legal[0], ranked: legal.map(function (id) { return { id: id, tricks: 0, wins: 1 }; }) };
+      updiCache[updiKey(match)] = only;
+      return only;
+    }
 
     function terminal(state) {
       if (state.phase === "scored" || state.phase === "done" || state.phase === "misdeal") return bidderTricks(state);
@@ -547,9 +602,21 @@
       return next;
     }
 
-    function search(state, depthLeft) {
+    let sliceStart = Date.now();
+    function* breathe() {
+      if (!sliceMs) return;
+      if (Date.now() - sliceStart < sliceMs) return;
+      yield;
+      sliceStart = Date.now();
+    }
+
+    function* search(state, depthLeft, alpha, beta) {
       const done = terminal(state);
       if (done != null) return { tricks: done, wins: done === 0 ? 1 : 0 };
+      const hit = updiCache[updiKey(state)];
+      if (hit && hit.ranked && hit.ranked.length && (hit.final || hit.depth >= depthLeft)) {
+        return { tricks: hit.ranked[0].tricks, wins: hit.ranked[0].wins };
+      }
       if (depthLeft <= 0 || Date.now() - started > budgetMs) {
         const taken = bidderTricks(state);
         return { tricks: taken, wins: taken === 0 ? 1 : 0, partial: true };
@@ -558,15 +625,34 @@
       const plays = engine.legalPlays(state, actor);
       const maximizingLoss = actor !== bidder;
       let best = null;
+      let complete = true;
+      const ranked = [];
       for (let i = 0; i < plays.length; i++) {
+        yield* breathe();
         const next = step(state, plays[i]);
         if (!next) continue;
-        const got = search(next, depthLeft - 1);
+        const got = yield* search(next, depthLeft - 1, alpha, beta);
+        if (got.partial) complete = false;
+        ranked.push({ id: plays[i], tricks: got.tricks, wins: got.wins });
         if (!best) best = got;
         else if (maximizingLoss) {
           if (got.tricks > best.tricks || (got.tricks === best.tricks && got.wins < best.wins)) best = got;
         } else if (got.tricks < best.tricks || (got.tricks === best.tricks && got.wins > best.wins)) best = got;
-        if (Date.now() - started > budgetMs) break;
+        if (maximizingLoss) {
+          if (best.tricks > beta.tricks) break;
+          if (best.tricks > alpha.tricks) alpha = best;
+        } else {
+          if (best.tricks < alpha.tricks) break;
+          if (best.tricks < beta.tricks) beta = best;
+        }
+        if (Date.now() - started > budgetMs) {
+          complete = false;
+          break;
+        }
+      }
+      if (complete && ranked.length === plays.length && ranked.length) {
+        sortUpdiRank(ranked, actor, bidder);
+        updiCache[updiKey(state)] = { id: ranked[0].id, ranked: ranked, depth: depthLeft };
       }
       return best || { tricks: bidderTricks(state), wins: 0 };
     }
@@ -574,22 +660,51 @@
     let ranked = legal.map(function (id) {
       return { id: id, tricks: 8, wins: 0 };
     });
+    const open = { tricks: -1, wins: 0 };
+    const closed = { tricks: 9, wins: 0 };
     for (let depth = 2; depth <= 16; depth++) {
       const nextRank = [];
       for (let i = 0; i < legal.length; i++) {
+        yield* breathe();
         const next = step(match, legal[i]);
         if (!next) continue;
-        const got = search(next, depth);
+        const got = yield* search(next, depth, open, closed);
         nextRank.push({ id: legal[i], tricks: got.tricks, wins: got.wins });
         if (Date.now() - started > budgetMs) break;
       }
       if (nextRank.length === legal.length) ranked = nextRank;
       if (Date.now() - started > budgetMs) break;
     }
-    ranked.sort(function (a, b) {
-      return a.tricks - b.tricks || b.wins - a.wins;
-    });
-    return { id: ranked[0].id, ranked: ranked };
+    sortUpdiRank(ranked, seat, bidder);
+    const found = { id: ranked[0].id, ranked: ranked, depth: 16, final: true };
+    updiCache[updiKey(match)] = found;
+    return found;
+  }
+
+  function searchUpdibuck(engine, match, seat, budgetMs) {
+    const steps = searchUpdibuckSteps(engine, match, seat, budgetMs, 0);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
+  }
+
+  function searchUpdibuckAsync(engine, match, seat, budgetMs, done, alive) {
+    const cached = updiCache[updiKey(match)];
+    if (cached && cached.ranked && cached.ranked.length) {
+      done(cached);
+      return;
+    }
+    const steps = searchUpdibuckSteps(engine, match, seat, budgetMs, 12);
+    function pump() {
+      if (alive && !alive()) return;
+      const slice = Date.now();
+      let step = steps.next();
+      while (!step.done && Date.now() - slice < 12) step = steps.next();
+      if (alive && !alive()) return;
+      if (step.done) done(step.value);
+      else setTimeout(pump, 0);
+    }
+    pump();
   }
 
   function pickRanked(ranked, level, strength, match, rng) {
@@ -634,6 +749,30 @@
     return pickRanked(found.ranked, level, engine.strength, match, rng) || found.id;
   }
 
+  function chooseUpdibuckAsync(engine, match, seat, level, rng, budgetMs, done, alive) {
+    searchUpdibuckAsync(
+      engine,
+      match,
+      seat,
+      budgetMs == null ? 8000 : budgetMs,
+      function (found) {
+        done(pickRanked(found.ranked, level, engine.strength, match, rng) || found.id);
+      },
+      alive
+    );
+  }
+
+  function cachedUpdibuck(match) {
+    const hit = updiCache[updiKey(match)];
+    return hit && hit.ranked && hit.ranked.length ? hit : null;
+  }
+
+  function clearUpdibuckCache() {
+    Object.keys(updiCache).forEach(function (key) {
+      delete updiCache[key];
+    });
+  }
+
   function chooseTrump(hand, allowed) {
     const best = bestTrumpEstimate(hand, allowed);
     return best ? best.trump : allowed && allowed[0];
@@ -664,6 +803,9 @@
     chooseBid: chooseBid,
     choosePlay: choosePlay,
     chooseUpdibuck: chooseUpdibuck,
+    chooseUpdibuckAsync: chooseUpdibuckAsync,
+    cachedUpdibuck: cachedUpdibuck,
+    clearUpdibuckCache: clearUpdibuckCache,
     chooseTrump: chooseTrump,
     chooseCall: chooseCall,
     trickChance: trickChance,

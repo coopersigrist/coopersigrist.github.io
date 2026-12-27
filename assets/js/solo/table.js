@@ -180,6 +180,8 @@
   let debugLog = [];
   let debugOpen = false;
   let debugFlagId = null;
+  let debugDraft = "";
+  let debugStatus = "";
   let debugPlayN = 0;
   const ALL_BIDS = ["pass", "frock", "club-frock", "nolo", "wedding", "solo", "updibuck", "grando", "solo-du", "grando-du"];
   let wantFill = true;
@@ -202,6 +204,9 @@
   let leaveOpen = false;
   let leftClean = false;
   let botTimer = null;
+  let updiSearch = 0;
+  let updiBusy = false;
+  let updiDeal = null;
   let helloTimer = null;
   let helloTries = 0;
   let bc = null;
@@ -1389,9 +1394,19 @@
     return { pause: Math.round(sweep * 0.42), sweep: sweep };
   }
 
+  function resetUpdiSearch(clearCache) {
+    updiSearch += 1;
+    updiBusy = false;
+    if (clearCache && Bots.clearUpdibuckCache) Bots.clearUpdibuckCache();
+  }
+
   function scheduleBot() {
     clearTimeout(botTimer);
     if (!isHost || !match) return;
+    if (updiDeal !== (match.deal || 0)) {
+      updiDeal = match.deal || 0;
+      resetUpdiSearch(true);
+    }
     if (match.phase === "collect") {
       const pause = view && view.collectPause != null ? view.collectPause : 420;
       const sweep = view && view.collectSweep != null ? view.collectSweep : 980;
@@ -1751,14 +1766,53 @@
     return '<button type="button" class="solo-btn solo-flag" id="solo-flag">Flag</button>';
   }
 
+  function currentFlags() {
+    return readDebugFolder().filter(function (row) {
+      return row && row.kind === "report";
+    });
+  }
+
+  function flagListHtml() {
+    const reports = currentFlags();
+    if (!reports.length) return '<p class="solo-debug-empty">No flags yet.</p>';
+    return (
+      '<ol class="solo-debug-list">' +
+      reports
+        .map(function (row) {
+          return "<li>" + esc(row.report || "(no description)") + "</li>";
+        })
+        .join("") +
+      "</ol>"
+    );
+  }
+
+  function beginFlag() {
+    const id = "dbg-" + Date.now();
+    const history = debugHistory();
+    history.id = id;
+    saveDebugRow({ kind: "history", id: id, history: history });
+    debugFlagId = id;
+  }
+
   function debugDialog() {
     if (!debugOpen) return "";
+    const reports = currentFlags();
     return (
       '<div class="solo-debug" id="solo-debug"><div class="solo-debug-card">' +
       '<button type="button" class="solo-debug-close" id="solo-debug-close" aria-label="Close">X</button>' +
       "<p>What went wrong?</p>" +
-      '<textarea id="solo-debug-text" maxlength="2000" placeholder="Describe the issue"></textarea>' +
+      '<textarea id="solo-debug-text" maxlength="2000" placeholder="Describe the issue">' +
+      esc(debugDraft) +
+      "</textarea>" +
+      '<p class="solo-debug-status" id="solo-debug-status">' +
+      esc(debugStatus) +
+      "</p>" +
       '<div class="solo-debug-actions"><button type="button" class="solo-btn solo-btn-solid" id="solo-debug-submit">Submit</button></div>' +
+      "<p>Current flags</p>" +
+      flagListHtml() +
+      '<div class="solo-debug-actions"><button type="button" class="solo-btn solo-btn-solid" id="solo-debug-send"' +
+      (reports.length ? "" : " disabled") +
+      ">Send to Cooper</button></div>" +
       "</div></div>"
     );
   }
@@ -1767,30 +1821,106 @@
     const flag = root.querySelector("#solo-flag");
     if (flag)
       flag.onclick = function () {
-        const id = "dbg-" + Date.now();
-        const history = debugHistory();
-        history.id = id;
-        saveDebugRow({ kind: "history", id: id, history: history });
-        debugFlagId = id;
+        beginFlag();
+        debugDraft = "";
+        debugStatus = "";
         debugOpen = true;
         paint();
       };
     const close = root.querySelector("#solo-debug-close");
     if (close)
       close.onclick = function () {
+        const box = root.querySelector("#solo-debug-text");
+        debugDraft = box ? box.value : debugDraft;
         debugOpen = false;
         paint();
+      };
+    const box = root.querySelector("#solo-debug-text");
+    if (box)
+      box.oninput = function () {
+        debugDraft = box.value;
       };
     const submit = root.querySelector("#solo-debug-submit");
     if (submit)
       submit.onclick = function () {
-        const box = root.querySelector("#solo-debug-text");
-        const text = box ? box.value.trim() : "";
+        const field = root.querySelector("#solo-debug-text");
+        const text = field ? field.value.trim() : "";
+        if (!debugFlagId) beginFlag();
         saveDebugRow({ kind: "report", id: debugFlagId, report: text, historyId: debugFlagId });
-        debugOpen = false;
+        debugDraft = "";
+        debugStatus = "Flag added.";
+        beginFlag();
         paint();
       };
+    const send = root.querySelector("#solo-debug-send");
+    if (send)
+      send.onclick = function () {
+        const field = root.querySelector("#solo-debug-text");
+        debugDraft = field ? field.value : debugDraft;
+        if (!currentFlags().length) {
+          debugStatus = "There are no flags to send.";
+          paint();
+          return;
+        }
+        send.disabled = true;
+        debugStatus = "Sending…";
+        const status = root.querySelector("#solo-debug-status");
+        if (status) status.textContent = debugStatus;
+        sendFlagBatch().then(
+          function () {
+            writeDebugFolder([]);
+            debugStatus = "Sent to Cooper.";
+            paint();
+          },
+          function () {
+            debugStatus = "The flags are still here, but the email did not send.";
+            paint();
+          }
+        );
+      };
     window.soloDebugReports = readDebugFolder;
+  }
+
+  function flagHistory(id) {
+    const rows = readDebugFolder();
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (rows[i] && rows[i].kind === "history" && rows[i].id === id) return rows[i].history || {};
+    }
+    return {};
+  }
+
+  function sendFlagBatch() {
+    const reports = currentFlags();
+    const lines = reports.map(function (row, index) {
+      return (
+        "Flag " +
+        (index + 1) +
+        " (" +
+        (row.id || "") +
+        ")\n" +
+        (row.report || "(no description)") +
+        "\n\nHistory:\n" +
+        JSON.stringify(flagHistory(row.historyId || row.id), null, 2)
+      );
+    });
+    const body = new FormData();
+    body.append("_subject", "Solo flags (" + reports.length + ")");
+    body.append("_captcha", "false");
+    body.append("_template", "box");
+    body.append("report", lines.join("\n\n----\n\n") || "(no flags)");
+    body.append("count", String(reports.length));
+    return fetch("https://formsubmit.co/ajax/csigrist@umass.edu", {
+      method: "POST",
+      headers: { Accept: "application/json" },
+      body: body,
+    }).then(function (res) {
+      return res.json().then(function (payload) {
+        if (!res.ok || (payload && payload.success === "false") || (payload && payload.success === false)) {
+          throw new Error((payload && payload.message) || "send failed");
+        }
+        return payload;
+      });
+    });
   }
 
   function recordAction(action) {
@@ -1827,6 +1957,7 @@
     if (!match || match.phase !== "play" || !cardId) return 0;
     const legal = E.legalPlays(match, seat);
     if (legal.indexOf(cardId) === -1) return 0;
+    if (match.contract === "updibuck" && !(Bots.cachedUpdibuck && Bots.cachedUpdibuck(match))) return 0;
     const ideal = pickPlay(seat, legal, "sigrist");
     if (ideal === cardId) return 0;
     const cards = rankedPlays(seat, legal);
@@ -1893,6 +2024,7 @@
     const seat = match.turn;
     const actor = match.players[seat];
     if (!actor || (!actor.bot && !actor.away)) return;
+    if (match.phase === "play" && match.contract === "updibuck" && updiBusy) return;
     const level = actor.level || "fair";
     const slip = easySlip(seat, level);
     if (slip) {
@@ -1917,25 +2049,39 @@
       action = { seat: seat, type: "call", call: call };
     } else if (match.phase === "play") {
       const legal = E.legalPlays(match, seat);
-      const thinkAt = Date.now();
-      const cardId = pickPlay(seat, legal, level);
-      action = { seat: seat, type: "play", cardId: cardId };
       if (match.contract === "updibuck") {
-        const pause = tableIsBots() ? 280 : 10000;
-        const wait = Math.max(0, pause - (Date.now() - thinkAt));
-        const planned = action;
-        botTimer = setTimeout(function () {
-          if (!match || match.phase !== "play" || match.turn !== seat) return;
-          const power = blunderPower(seat, planned.cardId);
-          const err = E.act(match, planned);
-          if (err) return note(err);
-          recordAction(planned);
-          clearSeatFlags(seat);
-          if (power) maybeMad(seat, power);
-          broadcast();
-        }, wait);
+        updiBusy = true;
+        const searchId = ++updiSearch;
+        const thinkSeat = seat;
+        const thinkLevel = level;
+        Bots.chooseUpdibuckAsync(
+          E,
+          match,
+          thinkSeat,
+          thinkLevel,
+          Math.random,
+          updiBudget(),
+          function (cardId) {
+            if (searchId !== updiSearch) return;
+            updiBusy = false;
+            if (!match || match.phase !== "play" || match.turn !== thinkSeat) return;
+            const planned = { seat: thinkSeat, type: "play", cardId: cardId };
+            const power = blunderPower(thinkSeat, cardId);
+            const err = E.act(match, planned);
+            if (err) return note(err);
+            recordAction(planned);
+            clearSeatFlags(thinkSeat);
+            if (power) maybeMad(thinkSeat, power);
+            broadcast();
+          },
+          function () {
+            return searchId === updiSearch;
+          }
+        );
         return;
       }
+      const cardId = pickPlay(seat, legal, level);
+      action = { seat: seat, type: "play", cardId: cardId };
     } else if (match.phase === "go-through") {
       const left = Bots.bestTrumpEstimate(match.hands[seat] || []).total;
       action = { seat: seat, type: "go", go: isSigrist(level) && left >= 3 };
@@ -3058,6 +3204,7 @@
     if (leftClean) return;
     leftClean = true;
     clearTimeout(botTimer);
+    resetUpdiSearch(true);
     clearInterval(helloTimer);
     closePeers();
     if (bc) bc.close();
@@ -3089,6 +3236,7 @@
       else send({ kind: "bye" });
     }
     clearTimeout(botTimer);
+    resetUpdiSearch(true);
     clearInterval(helloTimer);
     closePeers();
     if (bc) bc.close();
@@ -3970,10 +4118,11 @@
   }
 
   function miniCards(hand, key) {
+    const shown = autosort ? sorted(hand || []) : hand || [];
     return backsShell(
-      hand
+      shown
         .map(function (c, i) {
-          return fanBack(i, hand.length, cardSvg(c), handKey(key));
+          return fanBack(i, shown.length, cardSvg(c), handKey(key));
         })
         .join("")
     );
